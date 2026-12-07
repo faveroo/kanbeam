@@ -9,7 +9,7 @@ Verificação em 7 de dezembro de 2026 no Windows, com Gleam 1.19.2, Erlang/OTP 
 | Base inicial | 139 testes Gleeunit aprovados no commit `d387e61` |
 | Domínio, OTP e renderização | 141 testes Gleeunit aprovados; build com warnings-as-errors |
 | Persistência | Seis testes PostgreSQL cobrem isolamento, versão, idempotência, ordenação, FK de atribuição e remoção de participante |
-| HTTP e WebSocket | Três testes exercitam concorrência, recuperação, revogação de sessão, origem, remoção de participante e reconexão |
+| HTTP e WebSocket | Quatro testes exercitam concorrência, recuperação, revogação de sessão, origem, remoção de participante, reconexão e edição entre duas contas com sockets independentes |
 | Falha de processo | Após um commit, o teste encerra o coordenador, repete o comando e confirma a versão persistida antes de gravar o próximo comando |
 | Navegador | Cadastro, código de recuperação, login, criação de quadro, seis tarefas, movimentação por formulário e drag-and-drop, persistência do tema e reconexão |
 | Acessibilidade | axe-core 4.11.0 executado em sete capturas, com regras WCAG 2 A/AA e 2.1 AA. Nenhuma violação retornada nesses estados |

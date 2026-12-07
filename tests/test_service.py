@@ -74,3 +74,29 @@ class Service(unittest.TestCase):
             with self.assertRaises(ConnectionClosed):
                 ws.recv(timeout=5)
         self.assertEqual(other.get(self.base+"/api/boards/"+self.id).status_code, 404)
+
+    def test_two_participants_receive_committed_edits_and_role_changes(self):
+        editor = requests.Session()
+        self.addCleanup(editor.close)
+        editor.headers["Origin"] = self.base
+        email = uuid4().hex + "@example.test"
+        for action in ["register", "login"]:
+            editor.post(self.base+"/api/auth/"+action, data=dict(name="Rui", email=email,
+                        password=self.password), timeout=10).raise_for_status()
+        self.command("member.set", 1, email=email, role="editor").raise_for_status()
+        endpoint = self.base + "/api/boards/" + self.id
+        with self.socket() as first:
+            self.assertEqual(json.loads(first.recv(timeout=5))["online"], 1)
+            with self.socket(editor) as second:
+                for ws in [first, second]:
+                    self.assertEqual(json.loads(ws.recv(timeout=5)), {"version": 2, "online": 2})
+                command = dict(action="board.rename", title="\tRevisão compartilhada\n", key=uuid4().hex, version=2)
+                editor.post(endpoint, data=command, timeout=10).raise_for_status()
+                for ws in [first, second]:
+                    self.assertEqual(json.loads(ws.recv(timeout=5))["version"], 3)
+                self.assertEqual(self.client.get(endpoint, timeout=10).json()["title"], command["title"].strip())
+                self.command("member.set", 3, email=email, role="viewer").raise_for_status()
+                command.update(key=uuid4().hex, version=4)
+                self.assertEqual(editor.post(endpoint, data=command, timeout=10).status_code, 403)
+        editor.post(self.base+"/api/logout", data={"logout":"1"}, timeout=10).raise_for_status()
+        self.assertEqual(editor.get(endpoint, timeout=10).status_code, 401)
