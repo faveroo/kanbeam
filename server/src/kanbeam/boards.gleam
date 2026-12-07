@@ -135,6 +135,15 @@ pub fn command(db: pog.Connection, user: String, id: String, fields: Fields) {
   use version <- result.try(
     int.parse(field(fields, "version")) |> result.replace_error(storage.Invalid),
   )
+  // A deletion receipt permits its original caller to retry after membership disappears.
+  use _ <- result.try(
+    storage.scalar(
+      db,
+      "select board_id from members where account_id=$1 and board_id=$2
+    union all select board_id from board_receipts where account_id=$1 and board_id=$2 and command_id=$3 and kind='board.delete' and $4::text='board.delete' limit 1",
+      [pog.text(user), pog.text(id), pog.text(key), pog.text(kind)],
+    ),
+  )
   use _ <- result.try(validate(kind, id, fields))
   let args =
     fields
