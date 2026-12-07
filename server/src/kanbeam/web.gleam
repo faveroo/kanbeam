@@ -167,6 +167,10 @@ pub fn handle(
   peer: String,
 ) {
   let res = route(req, db, origin, peer)
+  case res.status {
+    503 -> wisp.log_warning("Request temporarily unavailable")
+    _ -> Nil
+  }
   res
   |> response.set_header("cache-control", "no-store")
   |> response.set_header("x-content-type-options", "nosniff")
@@ -204,7 +208,7 @@ fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
     http.Get, ["health"] -> {
       use _ <- output(storage.one(
         db,
-        "select name from schema_migrations where name='003_session_generation.sql'",
+        "select name from schema_migrations where name='004_board_capacity.sql'",
         [],
         decode.at([0], decode.string),
       ))
