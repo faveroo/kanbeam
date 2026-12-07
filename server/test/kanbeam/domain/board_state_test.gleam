@@ -210,3 +210,188 @@ pub fn constructing_state_does_not_modify_inputs_test() {
   assert board_state.columns(state) == columns
   assert board_state.tasks(state) == tasks
 }
+
+fn state_for_rename_tests() -> board_state.BoardState {
+  let #(parent, columns, tasks) = fixture()
+  let assert Ok(state) = board_state.new(parent, columns, tasks)
+  state
+}
+
+fn task_id_by_title(tasks: List(task.Task), title: String) -> task.TaskId {
+  let assert Ok(found) =
+    list.find(tasks, fn(current) { task.title(current) == title })
+  task.id(found)
+}
+
+fn missing_task_id() -> task.TaskId {
+  let parent = make_board("board-1")
+  let current_column = make_column("todo", parent, 0)
+  task.id(make_task("missing", current_column, 0))
+}
+
+pub fn rename_task_updates_selected_title_test() {
+  let state = state_for_rename_tests()
+  let target = task_id_by_title(board_state.tasks(state), "Task task-2")
+
+  let assert Ok(updated) = board_state.rename_task(state, target, "New title")
+  let assert Ok(renamed) =
+    list.find(board_state.tasks(updated), fn(current) {
+      task.id(current) == target
+    })
+
+  assert task.title(renamed) == "New title"
+}
+
+pub fn rename_task_updates_first_task_test() {
+  let state = state_for_rename_tests()
+  let target = task_id_by_title(board_state.tasks(state), "Task task-1")
+  let assert Ok(updated) = board_state.rename_task(state, target, "First updated")
+
+  assert list.map(board_state.tasks(updated), task.title) == [
+    "First updated",
+    "Task task-2",
+    "Task task-3",
+  ]
+}
+
+pub fn rename_task_updates_task_in_another_column_test() {
+  let state = state_for_rename_tests()
+  let target = task_id_by_title(board_state.tasks(state), "Task task-3")
+  let assert Ok(updated) = board_state.rename_task(state, target, "Third updated")
+
+  assert list.map(board_state.tasks(updated), task.title) == [
+    "Task task-1",
+    "Task task-2",
+    "Third updated",
+  ]
+}
+
+pub fn rename_task_keeps_other_tasks_unchanged_test() {
+  let state = state_for_rename_tests()
+  let original_tasks = board_state.tasks(state)
+  let target = task_id_by_title(original_tasks, "Task task-2")
+  let assert Ok(updated) = board_state.rename_task(state, target, "New title")
+
+  let unaffected_original =
+    list.filter(original_tasks, fn(current) { task.id(current) != target })
+  let unaffected_updated =
+    list.filter(board_state.tasks(updated), fn(current) {
+      task.id(current) != target
+    })
+
+  assert unaffected_updated == unaffected_original
+}
+
+pub fn rename_task_preserves_selected_task_fields_test() {
+  let state = state_for_rename_tests()
+  let target = task_id_by_title(board_state.tasks(state), "Task task-2")
+  let assert Ok(original) =
+    list.find(board_state.tasks(state), fn(current) {
+      task.id(current) == target
+    })
+  let assert Ok(updated) = board_state.rename_task(state, target, "New title")
+  let assert Ok(renamed) =
+    list.find(board_state.tasks(updated), fn(current) {
+      task.id(current) == target
+    })
+
+  assert task.id(renamed) == task.id(original)
+  assert task.column_id(renamed) == task.column_id(original)
+  assert task.description(renamed) == task.description(original)
+  assert task.priority(renamed) == task.priority(original)
+  assert task.position(renamed) == task.position(original)
+}
+
+pub fn rename_task_preserves_board_and_columns_test() {
+  let state = state_for_rename_tests()
+  let target = task_id_by_title(board_state.tasks(state), "Task task-2")
+  let assert Ok(updated) = board_state.rename_task(state, target, "New title")
+
+  assert board_state.board(updated) == board_state.board(state)
+  assert board_state.columns(updated) == board_state.columns(state)
+}
+
+pub fn rename_task_preserves_task_order_and_positions_test() {
+  let state = state_for_rename_tests()
+  let original_tasks = board_state.tasks(state)
+  let target = task_id_by_title(original_tasks, "Task task-2")
+  let assert Ok(updated) = board_state.rename_task(state, target, "New title")
+  let updated_tasks = board_state.tasks(updated)
+
+  assert list.map(updated_tasks, task.id) == list.map(original_tasks, task.id)
+  assert list.map(updated_tasks, task.position)
+    == list.map(original_tasks, task.position)
+}
+
+pub fn rename_task_keeps_original_state_unchanged_test() {
+  let state = state_for_rename_tests()
+  let target = task_id_by_title(board_state.tasks(state), "Task task-2")
+  let assert Ok(updated) = board_state.rename_task(state, target, "New title")
+
+  assert list.map(board_state.tasks(state), task.title) == [
+    "Task task-1",
+    "Task task-2",
+    "Task task-3",
+  ]
+  assert state != updated
+}
+
+pub fn rename_task_trims_surrounding_whitespace_test() {
+  let state = state_for_rename_tests()
+  let target = task_id_by_title(board_state.tasks(state), "Task task-2")
+  let assert Ok(updated) =
+    board_state.rename_task(state, target, "  Updated title  ")
+  let assert Ok(renamed) =
+    list.find(board_state.tasks(updated), fn(current) {
+      task.id(current) == target
+    })
+
+  assert task.title(renamed) == "Updated title"
+}
+
+pub fn rename_task_accepts_same_title_test() {
+  let state = state_for_rename_tests()
+  let target = task_id_by_title(board_state.tasks(state), "Task task-2")
+  let assert Ok(updated) =
+    board_state.rename_task(state, target, "Task task-2")
+
+  assert updated == state
+}
+
+pub fn rename_task_rejects_missing_task_test() {
+  let state = state_for_rename_tests()
+
+  let assert Error(board_state.TaskNotFound) =
+    board_state.rename_task(state, missing_task_id(), "New title")
+}
+
+pub fn rename_task_rejects_missing_task_in_empty_state_test() {
+  let parent = make_board("board-1")
+  let assert Ok(state) = board_state.new(parent, [], [])
+
+  let assert Error(board_state.TaskNotFound) =
+    board_state.rename_task(state, missing_task_id(), "New title")
+}
+
+pub fn rename_task_rejects_empty_title_test() {
+  let state = state_for_rename_tests()
+  let target = task_id_by_title(board_state.tasks(state), "Task task-2")
+
+  let assert Error(board_state.InvalidTitle) =
+    board_state.rename_task(state, target, "")
+}
+
+pub fn rename_task_rejects_whitespace_only_title_test() {
+  let state = state_for_rename_tests()
+  let target = task_id_by_title(board_state.tasks(state), "Task task-2")
+
+  let assert Error(board_state.InvalidTitle) =
+    board_state.rename_task(state, target, "   ")
+}
+
+pub fn rename_task_missing_task_precedes_invalid_title_test() {
+  let state = state_for_rename_tests()
+
+  let assert Error(board_state.TaskNotFound) =
+    board_state.rename_task(state, missing_task_id(), "   ")
+}
