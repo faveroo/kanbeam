@@ -241,7 +241,6 @@ fn board_view(b: Board) {
     [
       h.div([a.class("board-head")], [
         h.div([a.class("context-line")], [
-          h.span([a.class("index-tab")], [text("Quadro")]),
           h.span([a.id("sync"), c.attr("role", "status")], [text("Conectando…")]),
         ]),
         h.div([a.class("title-row")], [

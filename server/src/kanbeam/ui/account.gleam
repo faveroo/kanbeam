@@ -69,11 +69,6 @@ pub fn page(mode: String) {
         ]),
       ]),
       h.main([a.id("main"), a.class("account-panel")], [
-        h.div([a.class("folio"), c.attr("aria-hidden", "true")], [
-          h.i([], []),
-          h.i([], []),
-          h.i([], []),
-        ]),
         h.h1([], [text(heading)]),
         c.form("/api/auth/" <> mode, fields, submit),
         h.nav([a.class("account-links"), c.attr("aria-label", "Conta")], links),
