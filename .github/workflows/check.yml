@@ -1,0 +1,74 @@
+name: Kanbeam
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: kanbeam
+          POSTGRES_DB: kanbeam
+          POSTGRES_PASSWORD: disposable-ci-password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgres://kanbeam:disposable-ci-password@127.0.0.1:5432/kanbeam
+      APP_ORIGIN: http://127.0.0.1:8000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '29.1.2'
+          gleam-version: '1.19.2'
+          rebar3-version: '3.27.0'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r tests/requirements.txt
+      - run: python scripts/audit_dependencies.py
+      - run: python scripts/migrate.py
+      - name: Format, build and test
+        working-directory: server
+        run: |
+          gleam format --check src test
+          gleam build --warnings-as-errors
+          gleam test
+          gleam run -m persisted_room_probe
+          gleam export erlang-shipment
+      - name: Test the packaged server
+        run: |
+          (cd server && exec ./build/erlang-shipment/entrypoint.sh run) > "$RUNNER_TEMP/kanbeam.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" || true' EXIT
+          curl -fsS --retry 20 --retry-all-errors --retry-delay 1 "$APP_ORIGIN/health"
+          python -m unittest discover -s tests -v
+          python -m playwright install --with-deps chromium
+          npm install --prefix "$RUNNER_TEMP/a11y" --no-audit --ignore-scripts axe-core@4.11.0
+          AXE_PATH="$RUNNER_TEMP/a11y/node_modules/axe-core/axe.min.js" python tests/browser.py
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/local_env.py
+      - run: docker compose config --quiet
+      - run: docker compose up --build -d
+      - run: curl -fsS --retry 30 --retry-all-errors --retry-delay 2 http://localhost:8000/health
+      - name: Exercise the runtime role through the published port
+        env:
+          APP_ORIGIN: http://localhost:8000
+        run: |
+          python3 -m venv "$RUNNER_TEMP/compose-check"
+          "$RUNNER_TEMP/compose-check/bin/pip" install requests==2.34.2 websockets==17.4
+          "$RUNNER_TEMP/compose-check/bin/python" -m unittest discover -s tests -p test_service.py -v
+      - run: docker compose down
+        if: always()
