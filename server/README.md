@@ -1,24 +1,5 @@
-# kanbeam_server
+# Servidor Kanbeam
 
-[![Package Version](https://img.shields.io/hexpm/v/kanbeam_server)](https://hex.pm/packages/kanbeam_server)
-[![Hex Docs](https://img.shields.io/badge/hex-docs-ffaff3)](https://kanbeam-server.hexdocs.pm/)
+A aplicação inicia o pool Pog, os supervisores dos quadros e o servidor Wisp/Mist em `src/kanbeam_server.gleam`. Os componentes da interface ficam em `src/kanbeam/ui/`, com estilos e comportamento de navegador em `public/`.
 
-```sh
-gleam add kanbeam_server@1
-```
-```gleam
-import kanbeam_server
-
-pub fn main() -> Nil {
-  // TODO: An example of the project in use
-}
-```
-
-Further documentation can be found at <https://kanbeam-server.hexdocs.pm/>.
-
-## Development
-
-```sh
-gleam run   # Run the project
-gleam test  # Run the tests
-```
+A partir deste diretório, `gleam test` executa os testes Gleeunit e `gleam run` inicia o serviço. Consulte o [README do projeto](../README.md) para preparar o PostgreSQL, configurar as variáveis de ambiente e executar os testes de integração.
