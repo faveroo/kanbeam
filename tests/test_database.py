@@ -56,3 +56,27 @@ class BoardCommands(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT title,position FROM tasks WHERE lane_id=%s ORDER BY position",
                                          (self.lanes[0],)).fetchall(), [("0", 0), ("2", 1)])
         self.assertEqual(self.scalar("SELECT position FROM tasks WHERE id=%s", task), 0)
+
+    def test_cross_board_items_and_foreign_assignees_are_rejected(self):
+        second = self.scalar("SELECT create_board(%s,%s,'Second')", self.owner, uuid4().hex)
+        lane = self.scalar("SELECT id FROM lanes WHERE board_id=%s LIMIT 1", second)
+        self.rejected("KB404", "task.create", {"lane": lane, "title": "Private", "priority": "low"})
+        self.rejected("23503", "task.create", {"lane": self.lanes[0], "title": "Private",
+                                               "priority": "medium", "assignee": self.stranger})
+
+    def test_removing_participant_unassigns_work_and_preserves_history(self):
+        self.command("task.create", {"lane": self.lanes[0], "title": "Draft",
+                                     "assignee": self.viewer, "priority": "high"})
+        email = self.scalar("SELECT email FROM accounts WHERE id=%s", self.viewer)
+        self.command("member.remove", {"email": email}, 2)
+        self.assertIsNone(self.scalar("SELECT assignee FROM tasks WHERE board_id=%s", self.board))
+        self.assertEqual(self.scalar("SELECT count(*) FROM changes WHERE board_id=%s", self.board), 2)
+
+    def test_board_create_and_delete_receipts(self):
+        create_key, delete_key = uuid4().hex, uuid4().hex
+        for _ in range(2):
+            created = self.scalar("SELECT create_board(%s,%s,'Repeated')", self.owner, create_key)
+        self.assertEqual(self.scalar("SELECT count(*) FROM lanes WHERE board_id=%s", created), 3)
+        self.assertEqual(self.command("board.delete", {}, key=delete_key), 0)
+        self.assertEqual(self.command("board.delete", {}, key=delete_key), 0)
+        self.rejected("KB404", "board.delete", {}, user=self.stranger, key=delete_key)
