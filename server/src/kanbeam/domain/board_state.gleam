@@ -16,6 +16,11 @@ pub type BoardStateError {
   InvalidTask
 }
 
+pub type RenameTaskError {
+  TaskNotFound
+  InvalidTitle
+}
+
 pub fn new(
   board: board.Board,
   columns: List(column.Column),
@@ -38,6 +43,33 @@ pub fn new(
       case valid_tasks {
         False -> Error(InvalidTask)
         True -> Ok(BoardState(board:, columns:, tasks:))
+      }
+    }
+  }
+}
+
+pub fn rename_task(
+  state: BoardState,
+  task_id: task.TaskId,
+  new_title: String,
+) -> Result(BoardState, RenameTaskError) {
+  case list.find(state.tasks, fn(current) { task.id(current) == task_id }) {
+    Error(_) -> Error(TaskNotFound)
+    Ok(found) -> {
+      case task.rename(found, new_title) {
+        Error(_) -> Error(InvalidTitle)
+
+        Ok(renamed) -> {
+          let updated_tasks =
+            list.map(state.tasks, fn(current) {
+              case task.id(current) == task_id {
+                True -> renamed
+                False -> current
+              }
+            })
+
+          Ok(BoardState(..state, tasks: updated_tasks))
+        }
       }
     }
   }
