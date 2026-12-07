@@ -32,16 +32,37 @@ fn rename_fixture() -> #(
   task.TaskId,
 ) {
   let assert Ok(parent) = board.new("board-1", "Development")
-  let assert Ok(todo) = column.new("todo", board.id(parent), "To do", 0)
+  let assert Ok(to_do) = column.new("todo", board.id(parent), "To do", 0)
   let assert Ok(doing) = column.new("doing", board.id(parent), "Doing", 1)
   let assert Ok(first) =
-    task.new("task-1", column.id(todo), "Create API", "API description", task.High, 0)
+    task.new(
+      "task-1",
+      column.id(to_do),
+      "Create API",
+      "API description",
+      task.High,
+      0,
+    )
   let assert Ok(second) =
-    task.new("task-2", column.id(todo), "Write tests", "Test description", task.Medium, 1)
+    task.new(
+      "task-2",
+      column.id(to_do),
+      "Write tests",
+      "Test description",
+      task.Medium,
+      1,
+    )
   let assert Ok(third) =
-    task.new("task-3", column.id(doing), "Build UI", "UI description", task.Low, 0)
+    task.new(
+      "task-3",
+      column.id(doing),
+      "Build UI",
+      "UI description",
+      task.Low,
+      0,
+    )
   let assert Ok(state) =
-    board_state.new(parent, [todo, doing], [first, second, third])
+    board_state.new(parent, [to_do, doing], [first, second, third])
 
   #(state, task.id(first), task.id(second), task.id(third))
 }
@@ -140,7 +161,8 @@ pub fn board_actor_trims_renamed_title_test() {
   let assert Ok(started) = board_actor.start(initial_state)
 
   assert rename(started.data, target, "  Updated API  ") == Ok(Nil)
-  assert task.title(find_task(read_state(started.data), target)) == "Updated API"
+  assert task.title(find_task(read_state(started.data), target))
+    == "Updated API"
 
   process.send(started.data, board_actor.Stop)
 }
@@ -149,7 +171,8 @@ pub fn board_actor_rejects_missing_task_and_keeps_state_test() {
   let #(initial_state, _, _, _) = rename_fixture()
   let assert Ok(started) = board_actor.start(initial_state)
   let assert Ok(parent) = board.new("another", "Another board")
-  let assert Ok(other_column) = column.new("other", board.id(parent), "Other", 0)
+  let assert Ok(other_column) =
+    column.new("other", board.id(parent), "Other", 0)
   let assert Ok(missing) =
     task.new("missing", column.id(other_column), "Missing", "", task.Low, 0)
 
@@ -186,7 +209,8 @@ pub fn board_actor_keeps_successful_rename_after_invalid_command_test() {
 
   assert rename(started.data, target, "API version 2") == Ok(Nil)
   assert rename(started.data, target, "   ") == Error(board_state.InvalidTitle)
-  assert task.title(find_task(read_state(started.data), target)) == "API version 2"
+  assert task.title(find_task(read_state(started.data), target))
+    == "API version 2"
 
   process.send(started.data, board_actor.Stop)
 }
