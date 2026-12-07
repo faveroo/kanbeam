@@ -1,5 +1,6 @@
 """Exercise the real UI and optionally save visual review captures."""
 import os
+import re
 import secrets
 from pathlib import Path
 from uuid import uuid4
@@ -11,6 +12,12 @@ captures = Path(os.environ["CAPTURE_DIR"]) if os.getenv("CAPTURE_DIR") else None
 
 
 def capture(page, name):
+    if os.getenv("AXE_PATH"):
+        page.evaluate(Path(os.environ["AXE_PATH"]).read_text(encoding="utf-8"))
+        result = page.evaluate("""async () => (await axe.run(document, {
+          runOnly: {type: 'tag', values: ['wcag2a','wcag2aa','wcag21aa']}
+        })).violations.map(v => [v.id, v.nodes.map(node => node.target)])""")
+        assert not result, (name, result)
     if captures:
         captures.mkdir(parents=True, exist_ok=True)
         page.evaluate("document.fonts.ready")
@@ -33,7 +40,7 @@ def run():
         page.get_by_label("E-mail").fill(email)
         page.get_by_label("Senha ·").fill(password)
         page.get_by_role("button", name="Criar conta", exact=True).click()
-        expect(page.locator("#recovery-code")).to_have_text(__import__("re").compile(r"^[0-9a-f]{64}$"))
+        expect(page.locator("#recovery-code")).to_have_text(re.compile(r"^[0-9a-f]{64}$"))
         page.get_by_role("link", name="Ir para o login").click()
         page.get_by_label("E-mail").fill(email)
         page.get_by_label("Senha", exact=True).fill(password)

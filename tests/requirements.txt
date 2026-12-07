@@ -1,0 +1,4 @@
+psycopg[binary]==3.3.9
+playwright==1.65.3
+requests==2.34.2
+websockets==17.4
