@@ -245,25 +245,29 @@ pub fn rename_task_updates_selected_title_test() {
 pub fn rename_task_updates_first_task_test() {
   let state = state_for_rename_tests()
   let target = task_id_by_title(board_state.tasks(state), "Task task-1")
-  let assert Ok(updated) = board_state.rename_task(state, target, "First updated")
+  let assert Ok(updated) =
+    board_state.rename_task(state, target, "First updated")
 
-  assert list.map(board_state.tasks(updated), task.title) == [
-    "First updated",
-    "Task task-2",
-    "Task task-3",
-  ]
+  assert list.map(board_state.tasks(updated), task.title)
+    == [
+      "First updated",
+      "Task task-2",
+      "Task task-3",
+    ]
 }
 
 pub fn rename_task_updates_task_in_another_column_test() {
   let state = state_for_rename_tests()
   let target = task_id_by_title(board_state.tasks(state), "Task task-3")
-  let assert Ok(updated) = board_state.rename_task(state, target, "Third updated")
+  let assert Ok(updated) =
+    board_state.rename_task(state, target, "Third updated")
 
-  assert list.map(board_state.tasks(updated), task.title) == [
-    "Task task-1",
-    "Task task-2",
-    "Third updated",
-  ]
+  assert list.map(board_state.tasks(updated), task.title)
+    == [
+      "Task task-1",
+      "Task task-2",
+      "Third updated",
+    ]
 }
 
 pub fn rename_task_keeps_other_tasks_unchanged_test() {
@@ -328,11 +332,12 @@ pub fn rename_task_keeps_original_state_unchanged_test() {
   let target = task_id_by_title(board_state.tasks(state), "Task task-2")
   let assert Ok(updated) = board_state.rename_task(state, target, "New title")
 
-  assert list.map(board_state.tasks(state), task.title) == [
-    "Task task-1",
-    "Task task-2",
-    "Task task-3",
-  ]
+  assert list.map(board_state.tasks(state), task.title)
+    == [
+      "Task task-1",
+      "Task task-2",
+      "Task task-3",
+    ]
   assert state != updated
 }
 
@@ -352,8 +357,7 @@ pub fn rename_task_trims_surrounding_whitespace_test() {
 pub fn rename_task_accepts_same_title_test() {
   let state = state_for_rename_tests()
   let target = task_id_by_title(board_state.tasks(state), "Task task-2")
-  let assert Ok(updated) =
-    board_state.rename_task(state, target, "Task task-2")
+  let assert Ok(updated) = board_state.rename_task(state, target, "Task task-2")
 
   assert updated == state
 }

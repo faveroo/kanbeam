@@ -11,7 +11,14 @@ fn parent_column_id() -> column.ColumnId {
 pub fn new_with_valid_data_test() {
   let parent_id = parent_column_id()
   let assert Ok(created) =
-    task.new("task-1", parent_id, "Implementar API", "Criar endpoints", task.High, 2)
+    task.new(
+      "task-1",
+      parent_id,
+      "Implementar API",
+      "Criar endpoints",
+      task.High,
+      2,
+    )
 
   assert task.column_id(created) == parent_id
   assert task.title(created) == "Implementar API"
@@ -78,7 +85,14 @@ pub fn new_accepts_empty_description_test() {
 
 pub fn new_preserves_description_test() {
   let assert Ok(created) =
-    task.new("task-1", parent_column_id(), "Tarefa", "  Detalhes  ", task.Low, 0)
+    task.new(
+      "task-1",
+      parent_column_id(),
+      "Tarefa",
+      "  Detalhes  ",
+      task.Low,
+      0,
+    )
 
   assert task.description(created) == "  Detalhes  "
 }
@@ -86,7 +100,8 @@ pub fn new_preserves_description_test() {
 pub fn new_preserves_priority_test() {
   let parent_id = parent_column_id()
   let assert Ok(high) = task.new("high", parent_id, "Alta", "", task.High, 0)
-  let assert Ok(medium) = task.new("medium", parent_id, "Média", "", task.Medium, 0)
+  let assert Ok(medium) =
+    task.new("medium", parent_id, "Média", "", task.Medium, 0)
   let assert Ok(low) = task.new("low", parent_id, "Baixa", "", task.Low, 0)
 
   assert task.priority(high) == task.High
@@ -106,7 +121,14 @@ pub fn new_prioritizes_empty_title_over_position_test() {
 
 fn example_task() -> task.Task {
   let assert Ok(created) =
-    task.new("task-1", parent_column_id(), "Implementar API", "Criar endpoints", task.High, 2)
+    task.new(
+      "task-1",
+      parent_column_id(),
+      "Implementar API",
+      "Criar endpoints",
+      task.High,
+      2,
+    )
   created
 }
 
@@ -205,8 +227,7 @@ pub fn move_within_same_column_test() {
 }
 
 pub fn move_accepts_zero_position_test() {
-  let assert Ok(moved) =
-    task.move(example_task(), destination_column_id(), 0)
+  let assert Ok(moved) = task.move(example_task(), destination_column_id(), 0)
 
   assert task.position(moved) == 0
 }
