@@ -31,4 +31,4 @@ Uma consulta por coluna com 334 tarefas usou o índice de coluna/posição e lev
 
 ## Limites operacionais
 
-O servidor envia versão e presença pelo WebSocket e recupera o snapshot completo quando há mudança. O navegador reaproveita colunas idênticas. O limite é de 2.000 tarefas por quadro. Presença e coordenação imediata foram implementadas para uma instância BEAM. A execução do Compose e as verificações do pacote Linux estão configuradas no workflow `Kanbeam`. Os testes automatizados de acessibilidade cobrem os estados e regras indicados acima.
+O servidor envia versão e presença pelo WebSocket e recupera o snapshot completo quando há mudança. O navegador reaproveita colunas idênticas. O limite é de 2.000 tarefas por quadro. Presença e coordenação imediata foram implementadas para uma instância BEAM. O workflow Linux também concluiu a inicialização do Compose, os testes HTTP com a role de runtime e as verificações do pacote Erlang. [Execução no GitHub Actions](https://github.com/faveroo/kanbeam/actions/runs/47892640767). Os testes automatizados de acessibilidade cobrem os estados e regras indicados acima.
