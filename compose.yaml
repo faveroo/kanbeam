@@ -1,0 +1,39 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: kanbeam_migrate
+      POSTGRES_DB: kanbeam
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate .env first}
+    volumes:
+      - kanbeam-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kanbeam_migrate -d kanbeam"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    build:
+      context: .
+      target: migrate
+    environment:
+      DATABASE_URL: postgres://kanbeam_migrate:${POSTGRES_PASSWORD}@db/kanbeam
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Generate .env first}
+    depends_on:
+      db:
+        condition: service_healthy
+  app:
+    build:
+      context: .
+      target: app
+    environment:
+      DATABASE_URL: postgres://kanbeam_app:${APP_DB_PASSWORD}@db/kanbeam
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in .env}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+volumes:
+  kanbeam-data:
