@@ -1,5 +1,6 @@
 import gleam/string
 import kanbeam/domain/column
+import kanbeam/domain/label
 
 pub opaque type TaskId {
   TaskId(id: String)
@@ -37,13 +38,13 @@ pub fn new(
   position: Int,
 ) -> Result(Task, TaskError) {
   let id = string.trim(id) |> TaskId
-  let title = string.trim(title)
+  let title = label.clean(title)
 
-  case string.is_empty(id.id), string.is_empty(title), position < 0 {
+  case string.is_empty(id.id), title, position < 0 {
     True, _, _ -> Error(EmptyId)
-    _, True, _ -> Error(EmptyTitle)
+    _, Error(_), _ -> Error(EmptyTitle)
     _, _, True -> Error(InvalidPosition)
-    False, False, False ->
+    False, Ok(title), False ->
       Ok(Task(id, column_id, title, description, priority, position))
   }
 }
@@ -73,11 +74,9 @@ pub fn column_id(task: Task) -> column.ColumnId {
 }
 
 pub fn rename(task: Task, new_title: String) -> Result(Task, TaskError) {
-  let new_title = string.trim(new_title)
-
-  case string.is_empty(new_title) {
-    True -> Error(EmptyTitle)
-    _ -> Ok(Task(..task, title: new_title))
+  case label.clean(new_title) {
+    Error(_) -> Error(EmptyTitle)
+    Ok(value) -> Ok(Task(..task, title: value))
   }
 }
 

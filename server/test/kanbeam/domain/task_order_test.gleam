@@ -6,7 +6,8 @@ import kanbeam/domain/task_order
 
 fn example_column_id() -> column.ColumnId {
   let assert Ok(parent) = board.new("board-1", "Projeto")
-  let assert Ok(created) = column.new("column-1", board.id(parent), "A fazer", 0)
+  let assert Ok(created) =
+    column.new("column-1", board.id(parent), "A fazer", 0)
   column.id(created)
 }
 
@@ -94,8 +95,7 @@ pub fn reindex_keeps_original_unchanged_test() {
 
 pub fn reorder_middle_to_last_test() {
   let tasks = example_tasks()
-  let assert Ok(updated) =
-    task_order.reorder(tasks, id_by_title(tasks, "B"), 3)
+  let assert Ok(updated) = task_order.reorder(tasks, id_by_title(tasks, "B"), 3)
 
   assert list.map(updated, task.title) == ["A", "C", "D", "B"]
   assert list.map(updated, task.position) == [0, 1, 2, 3]
@@ -103,8 +103,7 @@ pub fn reorder_middle_to_last_test() {
 
 pub fn reorder_last_to_first_test() {
   let tasks = example_tasks()
-  let assert Ok(updated) =
-    task_order.reorder(tasks, id_by_title(tasks, "D"), 0)
+  let assert Ok(updated) = task_order.reorder(tasks, id_by_title(tasks, "D"), 0)
 
   assert list.map(updated, task.title) == ["D", "A", "B", "C"]
   assert list.map(updated, task.position) == [0, 1, 2, 3]
@@ -112,8 +111,7 @@ pub fn reorder_last_to_first_test() {
 
 pub fn reorder_first_to_middle_test() {
   let tasks = example_tasks()
-  let assert Ok(updated) =
-    task_order.reorder(tasks, id_by_title(tasks, "A"), 2)
+  let assert Ok(updated) = task_order.reorder(tasks, id_by_title(tasks, "A"), 2)
 
   assert list.map(updated, task.title) == ["B", "C", "A", "D"]
   assert list.map(updated, task.position) == [0, 1, 2, 3]
@@ -121,8 +119,7 @@ pub fn reorder_first_to_middle_test() {
 
 pub fn reorder_first_to_last_test() {
   let tasks = example_tasks()
-  let assert Ok(updated) =
-    task_order.reorder(tasks, id_by_title(tasks, "A"), 3)
+  let assert Ok(updated) = task_order.reorder(tasks, id_by_title(tasks, "A"), 3)
 
   assert list.map(updated, task.title) == ["B", "C", "D", "A"]
   assert list.map(updated, task.position) == [0, 1, 2, 3]
@@ -130,8 +127,7 @@ pub fn reorder_first_to_last_test() {
 
 pub fn reorder_same_position_test() {
   let tasks = example_tasks()
-  let assert Ok(updated) =
-    task_order.reorder(tasks, id_by_title(tasks, "B"), 1)
+  let assert Ok(updated) = task_order.reorder(tasks, id_by_title(tasks, "B"), 1)
 
   assert list.map(updated, task.title) == ["A", "B", "C", "D"]
   assert list.map(updated, task.position) == [0, 1, 2, 3]
@@ -198,8 +194,7 @@ pub fn reorder_preserves_moved_task_fields_test() {
 
 pub fn reorder_keeps_original_list_unchanged_test() {
   let tasks = example_tasks()
-  let assert Ok(updated) =
-    task_order.reorder(tasks, id_by_title(tasks, "B"), 3)
+  let assert Ok(updated) = task_order.reorder(tasks, id_by_title(tasks, "B"), 3)
 
   assert list.map(tasks, task.title) == ["A", "B", "C", "D"]
   assert list.map(tasks, task.position) == [0, 1, 2, 3]

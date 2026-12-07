@@ -1,5 +1,6 @@
 import gleam/string
 import kanbeam/domain/board
+import kanbeam/domain/label
 
 pub opaque type ColumnId {
   ColumnId(id: String)
@@ -21,14 +22,14 @@ pub fn new(
   name: String,
   position: Int,
 ) -> Result(Column, ColumnError) {
-  let name = string.trim(name)
+  let name = label.clean(name)
   let id = string.trim(id) |> ColumnId
 
-  case string.is_empty(id.id), string.is_empty(name), position < 0 {
+  case string.is_empty(id.id), name, position < 0 {
     True, _, _ -> Error(EmptyId)
-    _, True, _ -> Error(EmptyName)
+    _, Error(_), _ -> Error(EmptyName)
     _, _, True -> Error(InvalidPosition)
-    False, False, False -> Ok(Column(id, board_id, name, position))
+    False, Ok(name), False -> Ok(Column(id, board_id, name, position))
   }
 }
 

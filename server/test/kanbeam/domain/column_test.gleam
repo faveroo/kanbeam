@@ -65,15 +65,13 @@ pub fn new_trims_name_test() {
 
 pub fn new_preserves_board_id_test() {
   let parent_id = parent_board_id()
-  let assert Ok(created) =
-    column.new("column-1", parent_id, "A fazer", 0)
+  let assert Ok(created) = column.new("column-1", parent_id, "A fazer", 0)
 
   assert column.board_id(created) == parent_id
 }
 
 pub fn new_prioritizes_empty_id_test() {
-  let assert Error(column.EmptyId) =
-    column.new("", parent_board_id(), "", -1)
+  let assert Error(column.EmptyId) = column.new("", parent_board_id(), "", -1)
 }
 
 pub fn new_prioritizes_empty_name_over_invalid_position_test() {
