@@ -1,4 +1,5 @@
 import gleam/string
+import kanbeam/domain/label
 
 pub opaque type Board {
   Board(id: BoardId, name: String)
@@ -14,12 +15,12 @@ pub opaque type BoardId {
 }
 
 pub fn new(id: String, name: String) -> Result(Board, BoardError) {
-  let name = string.trim(name)
+  let name = label.clean(name)
   let id = string.trim(id) |> BoardId
-  case string.is_empty(id.id), string.is_empty(name) {
+  case string.is_empty(id.id), name {
     True, _ -> Error(EmptyId)
-    _, True -> Error(EmptyName)
-    False, False -> Ok(Board(id, name))
+    _, Error(_) -> Error(EmptyName)
+    False, Ok(name) -> Ok(Board(id, name))
   }
 }
 
@@ -32,9 +33,8 @@ pub fn name(board: Board) -> String {
 }
 
 pub fn rename(board: Board, new_name: String) -> Result(Board, BoardError) {
-  let new_name = string.trim(new_name)
-  case string.is_empty(new_name) {
-    True -> Error(EmptyName)
-    _ -> Ok(Board(..board, name: new_name))
+  case label.clean(new_name) {
+    Error(_) -> Error(EmptyName)
+    Ok(value) -> Ok(Board(..board, name: value))
   }
 }

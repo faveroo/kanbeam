@@ -5,9 +5,7 @@ import gleam/list
 import gleam/result
 import gleam/string
 import kanbeam/beam/rooms
-import kanbeam/domain/board
-import kanbeam/domain/column
-import kanbeam/domain/task
+import kanbeam/domain/label
 import kanbeam/storage.{type Failure}
 import pog
 
@@ -81,51 +79,30 @@ pub fn access(db: pog.Connection, session_hash: String, id: String) {
 }
 
 pub fn create(db: pog.Connection, user: String, key: String, title: String) {
-  use value <- result.try(
-    board.new("new", title) |> result.replace_error(storage.Invalid),
+  use title <- result.try(
+    label.clean(title) |> result.replace_error(storage.Invalid),
   )
   storage.scalar(db, "select create_board($1,$2,$3)", [
     pog.text(user),
     pog.text(key),
-    pog.text(board.name(value)),
+    pog.text(title),
   ])
 }
 
-// Use the same domain constructors as the in-memory board before submitting a command.
-fn validate(kind: String, id: String, fields: Fields) -> Result(Nil, Failure) {
-  use owner <- result.try(
-    board.new(id, "board") |> result.replace_error(storage.Invalid),
-  )
-  let title = field(fields, "title")
+fn prepare(kind: String, fields: Fields) -> Result(Fields, Failure) {
   case kind {
-    "board.rename" ->
-      board.rename(owner, title)
-      |> result.replace(Nil)
-      |> result.replace_error(storage.Invalid)
-    "lane.create" | "lane.rename" ->
-      column.new("lane", board.id(owner), title, 0)
-      |> result.replace(Nil)
-      |> result.replace_error(storage.Invalid)
-    "task.create" | "task.edit" -> {
-      use priority <- result.try(case field(fields, "priority") {
-        "low" -> Ok(task.Low)
-        "medium" -> Ok(task.Medium)
-        "high" -> Ok(task.High)
-        _ -> Error(storage.Invalid)
-      })
-      let assert Ok(lane) = column.new("lane", board.id(owner), "lane", 0)
-      task.new(
-        "task",
-        column.id(lane),
-        title,
-        field(fields, "description"),
-        priority,
-        0,
+    "board.rename"
+    | "lane.create"
+    | "lane.rename"
+    | "task.create"
+    | "task.edit" -> {
+      use title <- result.try(
+        label.clean(field(fields, "title"))
+        |> result.replace_error(storage.Invalid),
       )
-      |> result.replace(Nil)
-      |> result.replace_error(storage.Invalid)
+      Ok(list.key_set(fields, "title", title))
     }
-    _ -> Ok(Nil)
+    _ -> Ok(fields)
   }
 }
 
@@ -144,7 +121,7 @@ pub fn command(db: pog.Connection, user: String, id: String, fields: Fields) {
       [pog.text(user), pog.text(id), pog.text(key), pog.text(kind)],
     ),
   )
-  use _ <- result.try(validate(kind, id, fields))
+  use fields <- result.try(prepare(kind, fields))
   let args =
     fields
     |> list.filter(fn(pair) {
