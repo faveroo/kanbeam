@@ -28,7 +28,15 @@ pub fn trusted_origin(req: request.Request(a), origin: String) {
 }
 
 pub fn error(reason: storage.Failure) {
-  let #(code, message) = case reason {
+  let #(code, message) = error_detail(reason)
+  wisp.json_response(
+    json.to_string(json.object([#("error", json.string(message))])),
+    code,
+  )
+}
+
+fn error_detail(reason: storage.Failure) {
+  case reason {
     storage.Missing -> #(404, "Quadro ou item indisponível.")
     storage.Denied -> #(403, "Você não tem permissão para esta alteração.")
     storage.Unauthorized -> #(
@@ -52,10 +60,21 @@ pub fn error(reason: storage.Failure) {
       "Serviço temporariamente indisponível. Tente novamente.",
     )
   }
-  wisp.json_response(
-    json.to_string(json.object([#("error", json.string(message))])),
-    code,
-  )
+}
+
+fn page_output(
+  value: Result(a, storage.Failure),
+  render: fn(a) -> wisp.Response,
+) {
+  case value {
+    Ok(data) -> render(data)
+    Error(storage.Unauthorized) ->
+      wisp.html_response(account.page("login"), 401)
+    Error(reason) -> {
+      let #(code, message) = error_detail(reason)
+      wisp.html_response(account.unavailable(message), code)
+    }
+  }
 }
 
 fn output(value: Result(a, storage.Failure), encode: fn(a) -> wisp.Response) {
@@ -192,17 +211,20 @@ fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
       case auth.current(db, cookie(req)) {
         Error(storage.Unauthorized) ->
           wisp.html_response(account.page("login"), 200)
-        Error(e) -> error(e)
+        Error(e) -> {
+          let #(code, message) = error_detail(e)
+          wisp.html_response(account.unavailable(message), code)
+        }
         Ok(user) -> {
-          use items <- output(boards.list_for(db, user.id))
+          use items <- page_output(boards.list_for(db, user.id))
           wisp.html_response(workspace.page(user, items, option.None), 200)
         }
       }
     http.Get, ["b", id] -> {
-      use user <- output(auth.current(db, cookie(req)))
-      use raw <- output(boards.snapshot(db, user.id, id))
-      use board <- output(snapshot.parse(raw))
-      use items <- output(boards.list_for(db, user.id))
+      use user <- page_output(auth.current(db, cookie(req)))
+      use raw <- page_output(boards.snapshot(db, user.id, id))
+      use board <- page_output(snapshot.parse(raw))
+      use items <- page_output(boards.list_for(db, user.id))
       wisp.html_response(workspace.page(user, items, option.Some(board)), 200)
     }
     http.Get, ["health"] -> {

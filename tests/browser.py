@@ -30,7 +30,7 @@ def run():
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(base)
+        assert page.goto(base+"/b/unavailable").status == 401
         expect(page.get_by_role("heading", name="Entre no seu espaço")).to_be_visible()
         capture(page, "account")
         page.get_by_role("link", name="Criar conta").click()
@@ -45,6 +45,9 @@ def run():
         page.get_by_label("E-mail").fill(email)
         page.get_by_label("Senha", exact=True).fill(password)
         page.get_by_role("button", name="Entrar", exact=True).click()
+        expect(page.get_by_role("heading", name="Meus quadros")).to_be_visible()
+        assert page.goto(base+"/b/unavailable").status == 404
+        page.get_by_role("link", name="Voltar aos meus quadros").click()
         page.get_by_role("button", name="+ Criar quadro", exact=True).click()
         page.get_by_label("Nome do quadro").fill("Edição de dezembro")
         page.get_by_role("dialog").get_by_role("button",name="Criar quadro",exact=True).click()

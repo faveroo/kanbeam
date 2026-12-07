@@ -4,6 +4,19 @@ import lustre/attribute as a
 import lustre/element.{text}
 import lustre/element/html as h
 
+pub fn unavailable(message: String) {
+  c.document(
+    "Acesso ao quadro",
+    h.main([a.id("main"), a.class("account-panel")], [
+      h.h1([], [text("Acesso ao quadro")]),
+      h.p([], [text(message)]),
+      h.nav([a.class("account-links")], [
+        h.a([a.href("/")], [text("Voltar aos meus quadros")]),
+      ]),
+    ]),
+  )
+}
+
 pub fn page(mode: String) {
   let #(heading, submit) = case mode {
     "register" -> #("Crie sua conta", "Criar conta")
