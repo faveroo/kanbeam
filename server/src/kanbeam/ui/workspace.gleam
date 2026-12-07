@@ -1,0 +1,308 @@
+import gleam/dict
+import gleam/int
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/string
+import kanbeam/auth
+import kanbeam/boards
+import kanbeam/ui/components as c
+import kanbeam/ui/dialogs
+import kanbeam/ui/snapshot.{type Board, type Card, type Lane}
+import lustre/attribute as a
+import lustre/element.{none, text}
+import lustre/element/html as h
+
+fn board_links(all: List(boards.Summary), personal: Bool, current: String) {
+  let items = list.filter(all, fn(b) { { b.members == 1 } == personal })
+  case items {
+    [] -> none()
+    _ ->
+      h.section([], [
+        h.h2([a.class("rail-label")], [
+          text(case personal {
+            True -> "Pessoais"
+            False -> "Compartilhados"
+          }),
+        ]),
+        ..list.map(items, fn(b) {
+          h.a(
+            [
+              a.href("/b/" <> b.id),
+              a.class("rail-link"),
+              c.attr("aria-current", case b.id == current {
+                True -> "page"
+                False -> "false"
+              }),
+            ],
+            [
+              h.span([a.class("mini-board"), c.attr("aria-hidden", "true")], []),
+              text(b.title),
+            ],
+          )
+        })
+      ])
+  }
+}
+
+fn rail(all: List(boards.Summary), current: String, user: auth.User) {
+  h.aside([a.id("sidebar")], [
+    c.brand(),
+    h.nav([c.attr("aria-label", "Meus quadros")], [
+      h.div([a.class("rail-heading")], [
+        h.a([a.href("/")], [text("Meus quadros")]),
+        h.button(
+          [
+            a.class("rail-add"),
+            c.attr("data-open", "new-board"),
+            c.attr("aria-label", "Criar quadro"),
+          ],
+          [text("+")],
+        ),
+      ]),
+      board_links(all, True, current),
+      board_links(all, False, current),
+    ]),
+    h.button([a.class("account-switch"), c.attr("data-open", "profile")], [
+      h.span([a.class("avatar")], [text(initial(user.name))]),
+      h.span([], [text(user.name), h.small([], [text("Meu perfil")])]),
+    ]),
+  ])
+}
+
+fn initial(name: String) {
+  string.slice(name, 0, 1) |> string.uppercase
+}
+
+fn top() {
+  h.header([a.class("topbar")], [
+    h.button(
+      [
+        a.class("mobile-menu"),
+        c.attr("data-menu", ""),
+        c.attr("aria-controls", "sidebar"),
+        c.attr("aria-expanded", "false"),
+      ],
+      [text("Quadros")],
+    ),
+    h.span([a.class("path")], [text("Espaço de trabalho")]),
+    h.button([a.class("quiet"), c.attr("data-theme", "")], [
+      text("Alternar tema"),
+    ]),
+  ])
+}
+
+fn count(n: Int, singular: String, plural: String) {
+  int.to_string(n)
+  <> " "
+  <> case n {
+    1 -> singular
+    _ -> plural
+  }
+}
+
+fn directory(items: List(boards.Summary)) {
+  h.section([a.class("directory")], [
+    h.div([a.class("title-row")], [
+      h.h1([], [text("Meus quadros")]),
+      c.button("+ Criar quadro", "new-board", "primary"),
+    ]),
+    case items {
+      [] ->
+        h.div([a.class("empty-library")], [
+          h.span([a.class("folio"), c.attr("aria-hidden", "true")], [
+            h.i([], []),
+            h.i([], []),
+            h.i([], []),
+          ]),
+          h.h2([], [text("Seu primeiro quadro")]),
+          h.p([], [
+            text(
+              "Crie um quadro para organizar tarefas em colunas e trabalhar com outras pessoas.",
+            ),
+          ]),
+        ])
+      _ ->
+        h.div(
+          [a.class("library")],
+          list.map(items, fn(item) {
+            h.a([a.href("/b/" <> item.id)], [
+              h.span([a.class("mini-board"), c.attr("aria-hidden", "true")], []),
+              h.strong([], [text(item.title)]),
+              h.small([], [
+                text(count(item.members, "participante", "participantes")),
+              ]),
+              text("→"),
+            ])
+          }),
+        )
+    },
+  ])
+}
+
+fn card_view(card: Card, people: dict.Dict(String, String), editable: Bool) {
+  let priority = case card.priority {
+    "high" -> "Alta"
+    "medium" -> "Média"
+    _ -> "Baixa"
+  }
+  h.button(
+    [
+      a.type_("button"),
+      a.class("card"),
+      a.id("card-" <> card.id),
+      c.attr("data-card", card.id),
+      c.attr("data-priority", card.priority),
+      c.attr("data-assignee", card.assignee),
+      c.attr("draggable", case editable {
+        True -> "true"
+        False -> "false"
+      }),
+    ],
+    [
+      h.strong([a.class("card-title")], [text(card.title)]),
+      case card.description {
+        "" -> none()
+        _ -> h.span([a.class("card-summary")], [text(card.description)])
+      },
+      h.span([a.class("card-meta")], [
+        h.span([a.class("priority " <> card.priority)], [
+          h.i([c.attr("aria-hidden", "true")], []),
+          text(priority),
+        ]),
+        case dict.get(people, card.assignee) {
+          Ok(name) -> h.span([a.class("person"), a.title(name)], [text(name)])
+          Error(_) -> none()
+        },
+      ]),
+    ],
+  )
+}
+
+fn lane_view(
+  lane: Lane,
+  people: dict.Dict(String, String),
+  editable: Bool,
+  index: Int,
+) {
+  h.section(
+    [
+      a.class("lane"),
+      c.attr("data-lane", lane.id),
+      c.attr("aria-labelledby", "lane-" <> lane.id),
+    ],
+    [
+      h.header([], [
+        h.i(
+          [
+            a.class("lane-marker tone-" <> int.to_string(index % 4)),
+            c.attr("aria-hidden", "true"),
+          ],
+          [],
+        ),
+        h.h2([a.id("lane-" <> lane.id)], [text(lane.title)]),
+        h.span([a.class("qty")], [text(int.to_string(list.length(lane.tasks)))]),
+        case editable {
+          True ->
+            h.button(
+              [
+                a.class("icon"),
+                c.attr("data-open", "lane-settings"),
+                c.attr("aria-label", "Opções de " <> lane.title),
+              ],
+              [text("···")],
+            )
+          False -> none()
+        },
+      ]),
+      h.div(
+        [a.class("cards")],
+        list.map(lane.tasks, card_view(_, people, editable)),
+      ),
+      case editable {
+        True -> c.button("+ Tarefa", "task", "add-task")
+        False -> none()
+      },
+    ],
+  )
+}
+
+fn board_view(b: Board) {
+  let editable = b.role != "viewer"
+  let total = list.fold(b.lanes, 0, fn(n, l) { n + list.length(l.tasks) })
+  let people =
+    b.members |> list.map(fn(m) { #(m.id, m.name) }) |> dict.from_list
+  h.section(
+    [
+      a.id("board"),
+      c.attr("data-id", b.id),
+      c.attr("data-version", int.to_string(b.version)),
+      c.attr("data-role", b.role),
+    ],
+    [
+      h.div([a.class("board-head")], [
+        h.div([a.class("context-line")], [
+          h.span([a.class("index-tab")], [text("Quadro")]),
+          h.span([a.id("sync"), c.attr("role", "status")], [text("Conectando…")]),
+        ]),
+        h.div([a.class("title-row")], [
+          h.h1([], [text(b.title)]),
+          h.div([a.class("actions")], [
+            c.button("Participantes", "members", "secondary"),
+            c.button("Opções", "board-settings", "secondary"),
+          ]),
+        ]),
+        h.div([a.class("board-bar")], [
+          h.div([a.class("board-count")], [
+            h.strong([], [text("Tarefas")]),
+            text(int.to_string(total)),
+          ]),
+          h.div([a.class("actions")], [
+            c.button("Histórico", "history", "quiet"),
+            case editable {
+              True -> c.button("+ Coluna", "new-lane", "quiet")
+              False -> none()
+            },
+          ]),
+        ]),
+      ]),
+      h.div(
+        [
+          a.class("lanes"),
+          a.tabindex(0),
+          c.attr("aria-label", "Colunas do quadro"),
+        ],
+        case b.lanes {
+          [] -> [
+            h.p([a.class("empty-columns")], [
+              text("Este quadro ainda não tem colunas."),
+            ]),
+          ]
+          _ ->
+            list.index_map(b.lanes, fn(l, i) {
+              lane_view(l, people, editable, i)
+            })
+        },
+      ),
+      dialogs.board(b),
+    ],
+  )
+}
+
+pub fn page(
+  user: auth.User,
+  items: List(boards.Summary),
+  active: Option(Board),
+) {
+  let #(id, title, work) = case active {
+    None -> #("", "Meus quadros", directory(items))
+    Some(b) -> #(b.id, b.title, board_view(b))
+  }
+  c.document(
+    title,
+    h.div([a.id("workspace")], [
+      rail(items, id, user),
+      h.main([a.id("main")], [top(), work]),
+      dialogs.account(user),
+    ]),
+  )
+}

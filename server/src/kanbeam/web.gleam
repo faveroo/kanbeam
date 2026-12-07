@@ -4,11 +4,15 @@ import gleam/http/request
 import gleam/http/response
 import gleam/json
 import gleam/list
+import gleam/option
 import gleam/result
 import gleam/string
 import kanbeam/auth
 import kanbeam/boards
 import kanbeam/storage
+import kanbeam/ui/account
+import kanbeam/ui/snapshot
+import kanbeam/ui/workspace
 import pog
 import wisp
 
@@ -175,7 +179,28 @@ pub fn handle(
 
 fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
   let path = request.path_segments(req)
+  use <- wisp.serve_static(req, under: "/assets/", from: "public")
   case req.method, path {
+    http.Get, ["account", mode]
+      if mode == "login" || mode == "register" || mode == "recover"
+    -> wisp.html_response(account.page(mode), 200)
+    http.Get, [] ->
+      case auth.current(db, cookie(req)) {
+        Error(storage.Unauthorized) ->
+          wisp.html_response(account.page("login"), 200)
+        Error(e) -> error(e)
+        Ok(user) -> {
+          use items <- output(boards.list_for(db, user.id))
+          wisp.html_response(workspace.page(user, items, option.None), 200)
+        }
+      }
+    http.Get, ["b", id] -> {
+      use user <- output(auth.current(db, cookie(req)))
+      use raw <- output(boards.snapshot(db, user.id, id))
+      use board <- output(snapshot.parse(raw))
+      use items <- output(boards.list_for(db, user.id))
+      wisp.html_response(workspace.page(user, items, option.Some(board)), 200)
+    }
     http.Get, ["health"] -> {
       use _ <- output(storage.one(
         db,
