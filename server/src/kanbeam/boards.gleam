@@ -50,7 +50,7 @@ pub fn snapshot(
     "select jsonb_build_object('id',b.id,'title',b.title,'version',b.version,'role',m.role,
     'lanes',coalesce((select jsonb_agg(jsonb_build_object('id',l.id,'title',l.title,'tasks',
       coalesce((select jsonb_agg(jsonb_build_object('id',t.id,'title',t.title,'description',t.description,
-      'priority',t.priority,'assignee',coalesce(t.assignee,'')) order by t.position) from tasks t where t.lane_id=l.id),'[]'))
+      'priority',t.priority,'assignee',coalesce(t.assignee,'')) order by t.position) from tasks t where t.board_id=b.id and t.lane_id=l.id and t.archived_at is null),'[]'))
       order by l.position) from lanes l where l.board_id=b.id),'[]'),
     'members',(select jsonb_agg(jsonb_build_object('id',a.id,'name',a.name,'email',a.email,'role',p.role) order by a.name,a.id)
       from members p join accounts a on a.id=p.account_id where p.board_id=b.id),

@@ -230,7 +230,7 @@ fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
     http.Get, ["health"] -> {
       use _ <- output(storage.one(
         db,
-        "select name from schema_migrations where name='004_board_capacity.sql'",
+        "select name from schema_migrations where name='005_task_archival.sql'",
         [],
         decode.at([0], decode.string),
       ))

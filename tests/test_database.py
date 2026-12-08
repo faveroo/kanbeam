@@ -1,4 +1,5 @@
 """Run against a migrated PostgreSQL database. Each fixture rolls back."""
+from concurrent.futures import ThreadPoolExecutor
 import os
 import unittest
 from uuid import uuid4
@@ -80,3 +81,60 @@ class BoardCommands(unittest.TestCase):
         self.assertEqual(self.command("board.delete", {}, key=delete_key), 0)
         self.assertEqual(self.command("board.delete", {}, key=delete_key), 0)
         self.rejected("KB404", "board.delete", {}, user=self.stranger, key=delete_key)
+
+    def task(self, title, position_lane=2):
+        version = self.scalar("SELECT version FROM boards WHERE id=%s", self.board)
+        self.command("task.create", {"lane": self.lanes[position_lane], "title": title,
+                                     "priority": "low"}, version)
+        return self.scalar("SELECT id FROM tasks WHERE board_id=%s AND title=%s", self.board, title)
+
+    def test_retention_and_restore(self):
+        first, keep, last = [self.task(title) for title in ("first", "keep", "last")]
+        manual = self.task("manual", 0)
+        self.db.execute("UPDATE tasks SET completed_at=now()-interval '40 days' "
+                        "WHERE id=ANY(%s)", ([first, last],))
+        self.assertEqual(self.scalar("SELECT archived FROM archive_due_tasks(100) "
+                                     "WHERE board_id=%s", self.board), 2)
+        self.assertEqual(self.scalar("SELECT position FROM tasks WHERE id=%s", keep), 0)
+        self.command("task.archive", {"item": manual}, 6)
+        self.command("task.restore", {"item": first}, 7)
+        self.assertTrue(self.scalar("SELECT archived_at IS NULL AND completed_at IS NOT NULL "
+                                    "AND position=1 FROM tasks WHERE id=%s", first))
+        self.assertFalse(self.scalar("SELECT EXISTS (SELECT FROM archive_due_tasks(100) "
+                                     "WHERE board_id=%s)", self.board))
+
+    def test_manual_archive_and_disabled_retention(self):
+        item = self.task("done")
+        self.command("board.archive_settings", {"days": ""}, 2)
+        self.db.execute("UPDATE tasks SET completed_at=now()-interval '100 days' WHERE id=%s", (item,))
+        self.assertFalse(self.scalar("SELECT EXISTS (SELECT FROM archive_due_tasks(100) "
+                                     "WHERE board_id=%s)", self.board))
+        self.command("task.archive", {"item": item}, 3)
+        self.rejected("KB422", "lane.delete", {"item": self.lanes[2]}, version=4)
+        self.command("task.restore", {"item": item}, 4)
+        self.assertIsNone(self.scalar("SELECT archived_at FROM tasks WHERE id=%s", item))
+
+    def test_jobs_skip_locked_board_during_edit(self):
+        item = self.task("draft")
+        self.db.execute("UPDATE tasks SET completed_at=now()-interval '40 days' WHERE id=%s", (item,))
+        self.db.commit()
+        self.addCleanup(self.clean_committed_board)
+        self.command("task.edit", {"item": item, "title": "edited", "priority": "low"}, 2)
+
+        def run_job():
+            with psycopg.connect(os.environ["DATABASE_URL"]) as db:
+                db.execute("SET LOCAL statement_timeout='2s'")
+                return db.execute("SELECT archived FROM archive_due_tasks(100) WHERE board_id=%s",
+                                  (self.board,)).fetchone()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            self.assertIsNone(pool.submit(run_job).result())
+            self.db.commit()
+            self.assertEqual(pool.submit(run_job).result(), (1,))
+        self.assertEqual(self.scalar("SELECT title FROM tasks WHERE id=%s", item), "edited")
+
+    def clean_committed_board(self):
+        self.db.rollback()
+        self.db.execute("DELETE FROM boards WHERE id=%s", (self.board,))
+        self.db.execute("DELETE FROM accounts WHERE id=ANY(%s)", ([self.owner, self.viewer, self.stranger],))
+        self.db.commit()
