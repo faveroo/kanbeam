@@ -186,6 +186,15 @@ pub fn command(db: pog.Connection, user: String, id: String, fields: Fields) {
           | "task.label_add"
           | "task.label_remove" ->
             "select board_label_command($1,$2,$3,$4,$5,$6::text::jsonb)"
+          "github.connect"
+          | "github.configure"
+          | "github.pause"
+          | "github.resume"
+          | "github.remove"
+          | "github.import"
+          | "github.create_issue"
+          | "github.retry" ->
+            "select board_github_command($1,$2,$3,$4,$5,$6::text::jsonb)"
           _ -> "select board_command($1,$2,$3,$4,$5,$6::text::jsonb)"
         }
         storage.one(
