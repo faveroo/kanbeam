@@ -1,5 +1,6 @@
 """Run against a migrated PostgreSQL database. Each fixture rolls back."""
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 import unittest
 from uuid import uuid4
@@ -172,3 +173,27 @@ class BoardCommands(unittest.TestCase):
         self.assertEqual(self.scalar("SELECT label_id FROM task_labels WHERE task_id=%s", item), bug)
         label("label.delete", {"label": bug}, 9)
         self.assertEqual(self.scalar("SELECT count(*) FROM task_labels WHERE task_id=%s", item), 0)
+
+    def test_active_and_archived_cursors_are_bounded(self):
+        self.db.execute("INSERT INTO tasks(board_id,lane_id,title,priority,position,archived_at) "
+                        "SELECT %s,%s,'record '||n,'low',n,CASE WHEN n>2499 THEN now() END "
+                        "FROM generate_series(0,5499) n", (self.board, self.lanes[0]))
+        snapshot = self.scalar("SELECT board_snapshot(%s,%s,'{}')", self.owner, self.board)
+        snapshot = json.loads(snapshot)
+        self.assertEqual(snapshot["archived"], 3000)
+        lane = snapshot["lanes"][0]
+        self.assertEqual((lane["total"], len(lane["tasks"]), lane["next"]), (2500, 20, 19))
+        next_active = self.scalar("SELECT active_lane_page(%s,%s,%s,'{}')",
+                                  self.board, self.lanes[0], lane["next"])
+        self.assertEqual([t["position"] for t in next_active["tasks"]], list(range(20, 40)))
+        archives = []
+        cursor = ""
+        while cursor is not None:
+            page = json.loads(self.scalar("SELECT board_archive_page(%s,%s,%s,'','', 'low','{}')",
+                                          self.owner, self.board, cursor))
+            self.assertLessEqual(len(page["tasks"]), 25)
+            archives.extend(task["id"] for task in page["tasks"])
+            cursor = page["next"]
+        self.assertEqual((len(archives), len(set(archives))), (3000, 3000))
+        self.assertIsNone(self.scalar("SELECT board_archive_page(%s,%s,'','','','','{}')",
+                                      self.stranger, self.board))

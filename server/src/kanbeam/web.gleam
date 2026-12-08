@@ -222,7 +222,12 @@ fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
       }
     http.Get, ["b", id] -> {
       use user <- page_output(auth.current(db, cookie(req)))
-      use raw <- page_output(boards.snapshot(db, user.id, id))
+      use raw <- page_output(boards.snapshot(
+        db,
+        user.id,
+        id,
+        wisp.get_query(req),
+      ))
       use board <- page_output(snapshot.parse(raw))
       use items <- page_output(boards.list_for(db, user.id))
       wisp.html_response(workspace.page(user, items, option.Some(board)), 200)
@@ -230,7 +235,7 @@ fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
     http.Get, ["health"] -> {
       use _ <- output(storage.one(
         db,
-        "select name from schema_migrations where name='005_task_archival.sql'",
+        "select name from schema_migrations where name='007_task_pages.sql'",
         [],
         decode.at([0], decode.string),
       ))
@@ -238,7 +243,24 @@ fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
     }
     http.Get, ["api", "boards", id] -> {
       use user <- output(auth.current(db, cookie(req)))
-      output(boards.snapshot(db, user.id, id), wisp.json_response(_, 200))
+      output(
+        boards.snapshot(db, user.id, id, wisp.get_query(req)),
+        wisp.json_response(_, 200),
+      )
+    }
+    http.Get, ["api", "boards", id, "lanes", lane] -> {
+      use user <- output(auth.current(db, cookie(req)))
+      output(
+        boards.lane_page(db, user.id, id, lane, wisp.get_query(req)),
+        wisp.json_response(_, 200),
+      )
+    }
+    http.Get, ["api", "boards", id, "archive"] -> {
+      use user <- output(auth.current(db, cookie(req)))
+      output(
+        boards.archive_page(db, user.id, id, wisp.get_query(req)),
+        wisp.json_response(_, 200),
+      )
     }
     http.Post, ["api", ..] ->
       case trusted_origin(req, origin) {
