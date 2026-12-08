@@ -12,3 +12,6 @@ pub fn run(
 
 @external(erlang, "kanbeam_room", "join")
 pub fn join(board: String, user: String) -> Result(Int, Failure)
+
+@external(erlang, "kanbeam_room", "changed")
+pub fn changed(board: String) -> Nil

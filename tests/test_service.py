@@ -1,7 +1,10 @@
 """HTTP and WebSocket integration tests against a running disposable instance."""
+import hashlib
+import hmac
 import json
 import os
 import secrets
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
@@ -34,6 +37,48 @@ class Service(unittest.TestCase):
 
     def command(self, action, version, **args):
         return self.post("boards/" + self.id, key=uuid4().hex, action=action, version=version, **args)
+
+    @unittest.skipUnless(os.getenv("GITHUB_WEBHOOK_SECRET"), "requires the disposable webhook secret")
+    def test_github_rejects_invalid_signature_and_changed_body(self):
+        body = b'{"installation":{"id":101},"repository":{"id":202},"action":"opened","issue":{"id":22,"number":45}}'
+        signature = "sha256=" + hmac.new(os.environ["GITHUB_WEBHOOK_SECRET"].encode(), body, hashlib.sha256).hexdigest()
+        headers = {"Content-Type":"application/json","X-GitHub-Event":"issues",
+                   "X-GitHub-Delivery":str(uuid4()),"X-Hub-Signature-256":signature}
+        endpoint = self.base + "/webhooks/github"
+        self.assertEqual(requests.post(endpoint,data=body+b" ",headers=headers,timeout=10).status_code, 401)
+        self.assertEqual(requests.post(endpoint,data=body,headers=headers,timeout=10).status_code, 202)
+        headers["X-Hub-Signature-256"] = "sha256=" + "0"*64
+        self.assertEqual(requests.post(endpoint,data=body,headers=headers,timeout=10).status_code, 401)
+
+    @unittest.skipUnless(os.getenv("KANBEAM_TEST_WORKER"), "requires the disposable GitHub App configuration")
+    def test_github_worker_persists_key_failure_and_remains_available(self):
+        import psycopg
+
+        installation = secrets.randbits(62)
+        repository = secrets.randbits(62)
+        with psycopg.connect(os.environ["DATABASE_URL"],autocommit=True) as db:
+            owner = db.execute("SELECT id FROM accounts WHERE email=%s",(self.email,)).fetchone()[0]
+            db.execute("INSERT INTO github_installations VALUES (%s)",(installation,))
+            try:
+                db.execute("INSERT INTO github_repositories VALUES (%s,%s,'example/public')",(installation,repository))
+                db.execute("INSERT INTO github_repository_grants VALUES (%s,%s,%s)",(installation,repository,owner))
+                first,reopen,done = [row[0] for row in db.execute(
+                    "SELECT id FROM lanes WHERE board_id=%s ORDER BY position",(self.id,))]
+                reply = self.command("github.connect",1,repository=f"{installation}:{repository}",
+                                     new=first,reopen=reopen,done=done,title="true",state="true")
+                self.assertEqual(reply.status_code,200,reply.text)
+                deadline = time.monotonic()+8
+                row = None
+                while time.monotonic()<deadline:
+                    row = db.execute("SELECT error,state FROM integration_outbox WHERE board_id=%s",(self.id,)).fetchone()
+                    if row and row[0]:
+                        break
+                    time.sleep(.2)
+                self.assertIsNotNone(row)
+                self.assertEqual(row,("GitHub HTTP/status 503","leased"))
+                self.assertEqual(self.client.get(self.base+"/health",timeout=5).status_code,200)
+            finally:
+                db.execute("DELETE FROM github_installations WHERE id=%s",(installation,))
 
     def test_simultaneous_writes_and_reconnect(self):
         with self.socket() as ws:

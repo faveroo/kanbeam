@@ -40,25 +40,68 @@ pub fn list_for(
   )
 }
 
-pub fn snapshot(
+fn selected_labels(fields: Fields) -> List(String) {
+  field(fields, "labels")
+  |> string.split(",")
+  |> list.filter(fn(id) { string.byte_size(id) == 36 })
+  |> list.take(50)
+}
+
+pub fn snapshot(db: pog.Connection, user: String, id: String, query: Fields) {
+  storage.scalar(
+    db,
+    "select board_snapshot($1,$2,$3::text[]) as snapshot
+    where exists (select from members where board_id=$2 and account_id=$1)",
+    [
+      pog.text(user),
+      pog.text(id),
+      pog.array(pog.text, selected_labels(query)),
+    ],
+  )
+}
+
+pub fn lane_page(
   db: pog.Connection,
   user: String,
   id: String,
-) -> Result(String, Failure) {
+  lane: String,
+  query: Fields,
+) {
+  let after = int.parse(field(query, "after")) |> result.unwrap(-1)
   storage.scalar(
     db,
-    "select jsonb_build_object('id',b.id,'title',b.title,'version',b.version,'role',m.role,
-    'lanes',coalesce((select jsonb_agg(jsonb_build_object('id',l.id,'title',l.title,'tasks',
-      coalesce((select jsonb_agg(jsonb_build_object('id',t.id,'title',t.title,'description',t.description,
-      'priority',t.priority,'assignee',coalesce(t.assignee,'')) order by t.position) from tasks t where t.lane_id=l.id),'[]'))
-      order by l.position) from lanes l where l.board_id=b.id),'[]'),
-    'members',(select jsonb_agg(jsonb_build_object('id',a.id,'name',a.name,'email',a.email,'role',p.role) order by a.name,a.id)
-      from members p join accounts a on a.id=p.account_id where p.board_id=b.id),
-    'history',coalesce((select jsonb_agg(to_jsonb(h) order by h.version desc) from (select c.version,c.action,c.subject,a.name,
-      to_char(c.created_at at time zone 'UTC','YYYY-MM-DD HH24:MI') as date from changes c join accounts a on a.id=c.account_id
-      where c.board_id=b.id order by c.version desc limit 30) h),'[]'))::text
-    from boards b join members m on m.board_id=b.id and m.account_id=$1 where b.id=$2",
-    [pog.text(user), pog.text(id)],
+    "select (active_lane_page(b.id,l.id,$4,$5::text[]) || jsonb_build_object('version',b.version))::text
+     from boards b join members m on m.board_id=b.id and m.account_id=$1
+     join lanes l on l.board_id=b.id and l.id=$3 where b.id=$2",
+    [
+      pog.text(user),
+      pog.text(id),
+      pog.text(lane),
+      pog.int(after),
+      pog.array(pog.text, selected_labels(query)),
+    ],
+  )
+}
+
+pub fn archive_page(
+  db: pog.Connection,
+  user: String,
+  id: String,
+  query: Fields,
+) {
+  storage.scalar(
+    db,
+    "select board_archive_page($1,$2,$3,$4,$5,$6,$7::text[])
+     where exists (select from members where board_id=$2 and account_id=$1)",
+    [
+      pog.text(user),
+      pog.text(id),
+      pog.text(field(query, "after")),
+      pog.text(string.slice(field(query, "q"), 0, 120)),
+      pog.text(field(query, "lane")),
+      pog.text(field(query, "priority")),
+      pog.array(pog.text, selected_labels(query)),
+    ],
   )
 }
 
@@ -95,7 +138,9 @@ fn prepare(kind: String, fields: Fields) -> Result(Fields, Failure) {
     | "lane.create"
     | "lane.rename"
     | "task.create"
-    | "task.edit" -> {
+    | "task.edit"
+    | "label.create"
+    | "label.edit" -> {
       use title <- result.try(
         label.clean(field(fields, "title"))
         |> result.replace_error(storage.Invalid),
@@ -134,9 +179,27 @@ pub fn command(db: pog.Connection, user: String, id: String, fields: Fields) {
     False -> Error(storage.Invalid)
     True ->
       rooms.run(id, fn() {
+        let statement = case kind {
+          "label.create"
+          | "label.edit"
+          | "label.delete"
+          | "task.label_add"
+          | "task.label_remove" ->
+            "select board_label_command($1,$2,$3,$4,$5,$6::text::jsonb)"
+          "github.connect"
+          | "github.configure"
+          | "github.pause"
+          | "github.resume"
+          | "github.remove"
+          | "github.import"
+          | "github.create_issue"
+          | "github.retry" ->
+            "select board_github_command($1,$2,$3,$4,$5,$6::text::jsonb)"
+          _ -> "select board_command($1,$2,$3,$4,$5,$6::text::jsonb)"
+        }
         storage.one(
           db,
-          "select board_command($1,$2,$3,$4,$5,$6::text::jsonb)",
+          statement,
           [
             pog.text(user),
             pog.text(id),

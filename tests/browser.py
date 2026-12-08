@@ -24,6 +24,61 @@ def capture(page, name):
         page.screenshot(path=captures / (name + ".png"), animations="disabled")
 
 
+def feature_flows(page):
+    page.set_viewport_size({"width":1440,"height":900})
+    for name,color in [("Urgente","#9d4129"),("Revisão","#25775c")]:
+        page.get_by_role("button", name="Opções", exact=True).click()
+        page.get_by_role("button", name="Gerenciar etiquetas").click()
+        labels = page.locator("#labels")
+        labels.locator("summary",has_text="Criar etiqueta").click()
+        labels.get_by_label("Nome da etiqueta").first.fill(name)
+        labels.get_by_label("Cor",exact=True).first.fill(color)
+        labels.get_by_role("button",name="Criar etiqueta",exact=True).click()
+        expect(labels).not_to_be_visible()
+        expect(page.locator("#label-filter .label-chip",has_text=name)).to_have_count(1)
+    card = page.locator(".card").first
+    title = card.locator(".card-title").text_content()
+    assert title
+    card.click()
+    task = page.locator("#task")
+    task.get_by_text("Etiquetas da tarefa",exact=True).click()
+    task.get_by_role("checkbox",name="Urgente").check()
+    expect(task.locator("form").first).to_have_attribute("data-version", str(int(page.locator("#board").get_attribute("data-version"))+1))
+    task.get_by_role("checkbox",name="Revisão").check()
+    capture(page,"labels-task")
+    page.keyboard.press("Escape")
+    expect(card.locator(".label-chip")).to_have_count(2)
+    page.get_by_role("button", name="Filtrar por etiquetas").click()
+    filters = page.locator("#label-filter")
+    filters.get_by_label("Pesquisar etiquetas").fill("Urg")
+    expect(filters.get_by_role("checkbox",name="Revisão")).not_to_be_visible()
+    filters.get_by_role("checkbox",name="Urgente").check()
+    filters.get_by_role("button",name="Aplicar filtro").click()
+    expect(page.locator(".card")).to_have_count(1)
+    page.get_by_role("button", name="Filtrar por etiquetas").click()
+    filters.get_by_role("button",name="Limpar filtro").click()
+    expect(page.locator(".card")).to_have_count(6)
+    page.locator(".card-title",has_text=title).click()
+    task.get_by_role("button",name="Arquivar tarefa").click()
+    archive_button = page.get_by_role("button",name="1 arquivada",exact=True)
+    expect(archive_button).to_be_visible()
+    archive_button.click()
+    archive = page.locator("#archive")
+    expect(archive.locator("#archive-list strong")).to_have_text(title)
+    archive.get_by_label("Pesquisar tarefas").fill(title)
+    archive.get_by_role("button",name="Buscar").click()
+    capture(page,"archive")
+    archive.get_by_role("button",name="Restaurar "+title).click()
+    expect(archive.locator("#archive-list li")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(page.locator(".card-title",has_text=title)).to_be_visible()
+    page.get_by_role("button",name="Opções",exact=True).click()
+    page.get_by_role("button",name="Integrações",exact=True).click()
+    expect(page.locator("#github-settings-status")).to_have_text(re.compile(r"GitHub App|repositórios públicos"))
+    capture(page,"integrations")
+    page.keyboard.press("Escape")
+
+
 def run():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
@@ -101,8 +156,9 @@ def run():
         capture(page,"offline")
         page.context.set_offline(False)
         expect(page.locator("#sync")).to_contain_text("online",timeout=20000)
+        feature_flows(page)
         assert not errors, errors
-        print("Browser passed: account, board, tasks, keyboard move, drag, theme, mobile navigation and reconnect.")
+        print("Browser passed: account, board, tasks, drag, reconnect, labels, filters, archive, restore and integrations.")
         browser.close()
 
 

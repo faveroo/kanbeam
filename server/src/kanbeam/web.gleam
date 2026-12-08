@@ -9,6 +9,8 @@ import gleam/result
 import gleam/string
 import kanbeam/auth
 import kanbeam/boards
+import kanbeam/github_webhook
+import kanbeam/github_worker
 import kanbeam/storage
 import kanbeam/ui/account
 import kanbeam/ui/snapshot
@@ -222,7 +224,12 @@ fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
       }
     http.Get, ["b", id] -> {
       use user <- page_output(auth.current(db, cookie(req)))
-      use raw <- page_output(boards.snapshot(db, user.id, id))
+      use raw <- page_output(boards.snapshot(
+        db,
+        user.id,
+        id,
+        wisp.get_query(req),
+      ))
       use board <- page_output(snapshot.parse(raw))
       use items <- page_output(boards.list_for(db, user.id))
       wisp.html_response(workspace.page(user, items, option.Some(board)), 200)
@@ -230,15 +237,49 @@ fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
     http.Get, ["health"] -> {
       use _ <- output(storage.one(
         db,
-        "select name from schema_migrations where name='004_board_capacity.sql'",
+        "select name from schema_migrations where name='011_github_outbox.sql'",
         [],
         decode.at([0], decode.string),
       ))
       value("status", "ok")
     }
+    http.Post, ["webhooks", "github"] -> github_webhook.receive(req, db)
     http.Get, ["api", "boards", id] -> {
       use user <- output(auth.current(db, cookie(req)))
-      output(boards.snapshot(db, user.id, id), wisp.json_response(_, 200))
+      output(
+        boards.snapshot(db, user.id, id, wisp.get_query(req)),
+        wisp.json_response(_, 200),
+      )
+    }
+    http.Get, ["api", "boards", id, "lanes", lane] -> {
+      use user <- output(auth.current(db, cookie(req)))
+      output(
+        boards.lane_page(db, user.id, id, lane, wisp.get_query(req)),
+        wisp.json_response(_, 200),
+      )
+    }
+    http.Get, ["api", "boards", id, "archive"] -> {
+      use user <- output(auth.current(db, cookie(req)))
+      output(
+        boards.archive_page(db, user.id, id, wisp.get_query(req)),
+        wisp.json_response(_, 200),
+      )
+    }
+    http.Get, ["api", "boards", id, "github"] -> {
+      use user <- output(auth.current(db, cookie(req)))
+      output(
+        storage.scalar(
+          db,
+          "select (github_board_settings($1,$2)::jsonb || jsonb_build_object('configured',$3::boolean))::text where exists (
+            select from members where account_id=$1 and board_id=$2 and role='owner')",
+          [
+            pog.text(user.id),
+            pog.text(id),
+            pog.bool(github_worker.configured()),
+          ],
+        ),
+        wisp.json_response(_, 200),
+      )
     }
     http.Post, ["api", ..] ->
       case trusted_origin(req, origin) {

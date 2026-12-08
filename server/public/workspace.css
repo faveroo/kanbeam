@@ -91,6 +91,36 @@ button:active {transform:translateY(1px)}
 .card:hover {border-color:var(--accent)}
 .card-title {font-weight:600;line-height:1.32}
 .card-summary {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:var(--muted);font-size:.88rem;white-space:pre-line}
+.lane-pages {display:flex;justify-content:space-between;gap:4px;flex-wrap:wrap}
+.lane-pages:has(button:not([hidden])) {margin-top:6px}
+.lane-pages button {font-size:.85rem}
+.lane-pages button[hidden] {display:none}
+.cards {content-visibility:auto;contain-intrinsic-block-size:auto 420px}
+.card-labels {display:flex;flex-wrap:wrap;gap:4px}
+.label-chip {--label-color:var(--accent);display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:1px 7px;border:1px solid var(--line);border-radius:999px;color:var(--ink);font-size:.78rem;line-height:1.4;overflow-wrap:anywhere;background:color-mix(in srgb,var(--label-color) 12%,var(--surface))}
+.label-chip::before {content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--label-color)}
+.label-options,.label-library {max-height:15rem;overflow:auto;margin:6px 0 12px}
+.label-row {display:flex;align-items:center;gap:8px;padding:6px 2px;min-height:32px}
+.label-row[hidden],.label-library [hidden] {display:none}
+.label-row input[type=checkbox] {width:auto}
+.label-row small,.label-library small {overflow-wrap:anywhere;color:var(--muted)}
+.label-library small {margin-inline-start:8px}
+.archive-list {list-style:none;padding:0;margin:0}
+.archive-list li {display:grid;gap:5px;padding:10px 0;border-top:1px solid var(--line)}
+.archive-list li button {justify-self:start}
+.archive-list p {margin:0}
+.existing-task form:has(input[value="task.archive"]) button {background:var(--surface);color:var(--ink);border:1px solid var(--line)}
+.existing-task form:has(input[value="task.archive"]) button:hover {background:var(--lane)}
+.github-card,.github-issue {display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:.83rem}
+.github-card img {width:14px;height:14px}
+:root[data-theme=dark] .github-card img {filter:invert(1)}
+.github-issue {gap:10px;flex-wrap:wrap}
+.github-settings-group {border-top:1px solid var(--line);padding:10px 0}
+.github-settings-group summary small {margin-inline-start:8px}
+.github-checks {border:1px solid var(--line);border-radius:5px;min-width:0;padding:4px 10px 6px}
+.github-checks legend {font-size:.9rem;font-weight:600}
+.github-actions {display:flex;flex-wrap:wrap;gap:8px}
+.github-failure {border-top:1px solid var(--line);padding-block:8px}
 .card-meta {margin-top:8px;gap:6px;color:var(--muted);font-size:.77rem}
 .priority {display:inline-flex;align-items:center;gap:5px}
 .priority i {height:5px;width:12px;background:#73867c;border-radius:1px}
@@ -156,7 +186,10 @@ dialog summary {cursor:pointer;font-weight:600}
   .path {display:none}
   .topbar {min-height:58px;padding:0 14px}
   .board-head,.directory {padding:22px 16px 0}
-  .board-bar {margin-top:14px}
+  .board-bar {margin-top:14px;align-items:flex-start;flex-direction:column;gap:0}
+  .board-bar .actions {gap:0}
+  .board-bar .quiet {padding-inline:6px}
+  .board-count {border:0;padding-block:4px}
   .lanes {padding:16px;scroll-snap-type:x proximity}
   .lane {flex:0 0 min(84vw,350px);scroll-snap-align:start}
   .secondary,.quiet,.add-task,.icon,.mobile-menu {min-height:42px}

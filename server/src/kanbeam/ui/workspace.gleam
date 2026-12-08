@@ -7,7 +7,7 @@ import kanbeam/auth
 import kanbeam/boards
 import kanbeam/ui/components as c
 import kanbeam/ui/dialogs
-import kanbeam/ui/snapshot.{type Board, type Card, type Lane}
+import kanbeam/ui/snapshot.{type Board, type Card, type Label, type Lane}
 import lustre/attribute as a
 import lustre/element.{none, text}
 import lustre/element/html as h
@@ -139,11 +139,24 @@ fn directory(items: List(boards.Summary)) {
   ])
 }
 
-fn card_view(card: Card, people: dict.Dict(String, String), editable: Bool) {
+fn card_view(
+  card: Card,
+  people: dict.Dict(String, String),
+  labels: dict.Dict(String, Label),
+  editable: Bool,
+) {
   let priority = case card.priority {
     "high" -> "Alta"
     "medium" -> "Média"
     _ -> "Baixa"
+  }
+  let #(repository, number, sync) = case card.github {
+    Some(issue) -> #(
+      issue.repository,
+      int.to_string(issue.number),
+      issue.status,
+    )
+    None -> #("", "", option.unwrap(card.github_request, ""))
   }
   h.button(
     [
@@ -153,6 +166,11 @@ fn card_view(card: Card, people: dict.Dict(String, String), editable: Bool) {
       c.attr("data-card", card.id),
       c.attr("data-priority", card.priority),
       c.attr("data-assignee", card.assignee),
+      c.attr("data-position", int.to_string(card.position)),
+      c.attr("data-labels", string.join(card.labels, ",")),
+      c.attr("data-github-repo", repository),
+      c.attr("data-github-number", number),
+      c.attr("data-github-status", sync),
       c.attr("draggable", case editable {
         True -> "true"
         False -> "false"
@@ -174,6 +192,53 @@ fn card_view(card: Card, people: dict.Dict(String, String), editable: Bool) {
           Error(_) -> none()
         },
       ]),
+      case card.labels {
+        [] -> none()
+        ids ->
+          h.span(
+            [a.class("card-labels")],
+            list.filter_map(ids, fn(id) {
+              case dict.get(labels, id) {
+                Ok(label) ->
+                  Ok(
+                    h.span(
+                      [
+                        a.class("label-chip"),
+                        a.title(label.description),
+                        c.attr("data-label-color", label.color),
+                      ],
+                      [text(label.name)],
+                    ),
+                  )
+                Error(_) -> Error(Nil)
+              }
+            }),
+          )
+      },
+      case number {
+        "" ->
+          case sync {
+            "pending" | "leased" ->
+              h.small([a.class("github-card")], [
+                text("Criação da issue pendente"),
+              ])
+            "failed" ->
+              h.small([a.class("github-card")], [text("Falha ao criar issue")])
+            _ -> none()
+          }
+        _ ->
+          h.small([a.class("github-card")], [
+            h.img([a.src("/assets/github-mark.svg"), a.alt("GitHub")]),
+            text("#" <> number),
+            text(case sync {
+              "active" | "synced" -> ""
+              "pending" -> " · Pendente"
+              "paused" -> " · Pausada"
+              "checking" -> " · Verificando"
+              _ -> " · Falha de sincronização"
+            }),
+          ])
+      },
     ],
   )
 }
@@ -181,6 +246,7 @@ fn card_view(card: Card, people: dict.Dict(String, String), editable: Bool) {
 fn lane_view(
   lane: Lane,
   people: dict.Dict(String, String),
+  labels: dict.Dict(String, Label),
   editable: Bool,
   index: Int,
 ) {
@@ -188,6 +254,15 @@ fn lane_view(
     [
       a.class("lane"),
       c.attr("data-lane", lane.id),
+      c.attr("data-total", int.to_string(lane.total)),
+      c.attr("data-completes", case lane.completes {
+        True -> "true"
+        False -> "false"
+      }),
+      c.attr("data-next", case lane.next {
+        Some(value) -> int.to_string(value)
+        None -> ""
+      }),
       c.attr("aria-labelledby", "lane-" <> lane.id),
     ],
     [
@@ -200,7 +275,7 @@ fn lane_view(
           [],
         ),
         h.h2([a.id("lane-" <> lane.id)], [text(lane.title)]),
-        h.span([a.class("qty")], [text(int.to_string(list.length(lane.tasks)))]),
+        h.span([a.class("qty")], [text(int.to_string(lane.total))]),
         case editable {
           True ->
             h.button(
@@ -216,8 +291,28 @@ fn lane_view(
       ]),
       h.div(
         [a.class("cards")],
-        list.map(lane.tasks, card_view(_, people, editable)),
+        list.map(lane.tasks, card_view(_, people, labels, editable)),
       ),
+      h.div([a.class("lane-pages")], [
+        h.button(
+          [
+            a.type_("button"),
+            a.class("quiet"),
+            c.attr("data-page-back", ""),
+            a.hidden(True),
+          ],
+          [text("Anterior")],
+        ),
+        h.button(
+          [
+            a.type_("button"),
+            a.class("quiet"),
+            c.attr("data-page-next", ""),
+            a.hidden(lane.next == None),
+          ],
+          [text("Próxima página")],
+        ),
+      ]),
       case editable {
         True -> c.button("+ Tarefa", "task", "add-task")
         False -> none()
@@ -228,7 +323,9 @@ fn lane_view(
 
 fn board_view(b: Board) {
   let editable = b.role != "viewer"
-  let total = list.fold(b.lanes, 0, fn(n, l) { n + list.length(l.tasks) })
+  let total = list.fold(b.lanes, 0, fn(n, l) { n + l.total })
+  let labels =
+    b.labels |> list.map(fn(label) { #(label.id, label) }) |> dict.from_list
   let people =
     b.members |> list.map(fn(m) { #(m.id, m.name) }) |> dict.from_list
   h.section(
@@ -252,11 +349,16 @@ fn board_view(b: Board) {
         ]),
         h.div([a.class("board-bar")], [
           h.div([a.class("board-count")], [
-            h.strong([], [text("Tarefas")]),
-            text(int.to_string(total)),
+            text(count(total, "tarefa ativa", "tarefas ativas")),
           ]),
           h.div([a.class("actions")], [
             c.button("Histórico", "history", "quiet"),
+            c.button(
+              count(b.archived, "arquivada", "arquivadas"),
+              "archive",
+              "quiet",
+            ),
+            c.button("Filtrar por etiquetas", "label-filter", "quiet"),
             case editable {
               True -> c.button("+ Coluna", "new-lane", "quiet")
               False -> none()
@@ -278,7 +380,7 @@ fn board_view(b: Board) {
           ]
           _ ->
             list.index_map(b.lanes, fn(l, i) {
-              lane_view(l, people, editable, i)
+              lane_view(l, people, labels, editable, i)
             })
         },
       ),

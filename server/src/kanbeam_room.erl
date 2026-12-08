@@ -1,6 +1,6 @@
 -module(kanbeam_room).
 -behaviour(gen_server).
--export([start_link/1, run/2, join/2, init/1, handle_call/3, handle_cast/2, handle_info/2]).
+-export([start_link/1, run/2, join/2, changed/1, init/1, handle_call/3, handle_cast/2, handle_info/2]).
 -define(IDLE, 60000).
 
 start_link(Board) ->
@@ -8,6 +8,17 @@ start_link(Board) ->
 
 run(Board, Command) -> call(Board, {run, Command}).
 join(Board, User) -> call(Board, {join, self(), User}).
+
+changed(Board) ->
+    case global:whereis_name({?MODULE, Board}) of
+        undefined -> nil;
+        Pid ->
+            case process_info(Pid, message_queue_len) of
+                {message_queue_len, N} when N < 64 -> gen_server:cast(Pid, changed);
+                _ -> ok
+            end,
+            nil
+    end.
 
 call(Board, Message) ->
     try
@@ -47,6 +58,9 @@ dispatch({join, Pid, User}, Members) ->
 notify(Members) ->
     maps:foreach(fun(Pid, _) -> Pid ! {kanbeam_changed, nil} end, Members).
 
+handle_cast(changed, Members) ->
+    notify(Members),
+    {noreply, Members, ?IDLE};
 handle_cast(_, Members) -> {noreply, Members, ?IDLE}.
 handle_info({'DOWN', _, process, Pid, _}, Members) ->
     Updated = maps:remove(Pid, Members),

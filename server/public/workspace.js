@@ -14,6 +14,22 @@ let leaving = false;
 let presence = "";
 let announcement;
 let dragged;
+const lanePages = new WeakMap();
+let archivePages = [""];
+let nextArchive;
+let editingCard;
+let labelBusy = false;
+
+const boardApi = () => "/api/boards/" + board().dataset.id;
+const selectedLabels = () => new URLSearchParams(location.search).get("labels") || "";
+
+function tintLabels(root = document) {
+  for (const chip of $$("[data-label-color]", root)) {
+    if (/^#[0-9a-f]{6}$/.test(chip.dataset.labelColor)) {
+      chip.style.setProperty("--label-color", chip.dataset.labelColor);
+    }
+  }
+}
 
 function announce(message) {
   $("#notice").textContent = message;
@@ -57,7 +73,7 @@ async function refresh(force = false) {
   refreshing = true;
   refreshAgain = false;
   try {
-    const response = await fetch(location.pathname, { headers: { Accept: "text/html" }, cache: "no-store" });
+    const response = await fetch(location.pathname + location.search, { headers: { Accept: "text/html" }, cache: "no-store" });
     if ([401, 403, 404].includes(response.status)) { location.replace("/"); return; }
     if (!response.ok) throw new Error();
     const doc = new DOMParser().parseFromString(await response.text(), "text/html");
@@ -66,10 +82,13 @@ async function refresh(force = false) {
     if (Number(next.dataset.version) < revision()) return;
     const focus = document.activeElement?.id;
     const lanes = $(".lanes", board());
+    tintLabels(next);
     const oldLanes = new Map($$(".lane", lanes).map(lane => [lane.dataset.lane, lane]));
     for (const incoming of $$(".lane", next)) {
       const previous = oldLanes.get(incoming.dataset.lane);
-      if (previous?.isEqualNode(incoming)) incoming.replaceWith(previous);
+      if (previous && !lanePages.has(previous) && $(".cards", previous).isEqualNode($(".cards", incoming))) {
+        $(".cards", incoming).replaceWith($(".cards", previous));
+      }
     }
     const offset = lanes.scrollLeft;
     board().replaceWith(next);
@@ -119,6 +138,339 @@ function setField(form, name, value) {
   if (field) field.value = value;
 }
 
+function element(tag, className, content) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (content) node.textContent = content;
+  return node;
+}
+
+const priorityNames = {low:"Baixa",medium:"Média",high:"Alta"};
+const githubStatus = {active:"Ativa",checking:"Verificando acesso",paused:"Pausada",
+  blocked:"Acesso indisponível",synced:"Sincronizada",pending:"Sincronização pendente",
+  leased:"Sincronização pendente",failed:"Falha de sincronização"};
+
+function githubMark() {
+  const icon = element("img");
+  icon.src = "/assets/github-mark.svg";
+  icon.alt = "GitHub";
+  return icon;
+}
+
+function githubIssueLink(issue) {
+  if (!issue || !/^[\w-]+\/[\w.-]+$/.test(issue.repository) || !Number.isSafeInteger(Number(issue.number))) {
+    return null;
+  }
+  const link = element("a","github-card");
+  link.href = "https://github.com/" + issue.repository + "/issues/" + issue.number;
+  link.append(githubMark(), "#" + issue.number);
+  link.setAttribute("aria-label","Abrir issue #" + issue.number + " no GitHub");
+  return link;
+}
+
+function readGithubIssue(info) {
+  const link = githubIssueLink(info);
+  if (!link) return null;
+  const block = element("span","github-issue");
+  block.append(link, element("small","muted",githubStatus[info.status]));
+  return block;
+}
+
+function setCardGithub(card, task) {
+  const issue = task.github;
+  const status = issue?.status || task.github_request || "";
+  Object.assign(card.dataset, {githubRepo:issue?.repository || "",githubNumber:issue?.number || "",githubStatus:status});
+  if (issue) {
+    const meta = element("small","github-card");
+    meta.append(githubMark(),"#" + issue.number);
+    if (status !== "synced") meta.append(" · " + githubStatus[status]);
+    card.append(meta);
+  } else if (["pending","leased","failed"].includes(status)) {
+    card.append(element("small","github-card",status === "failed" ? "Falha ao criar issue" : "Criação da issue pendente"));
+  }
+}
+
+function appendLabels(parent, ids) {
+  if (!ids.length) return;
+  const catalog = new Map($$("#label-filter input[name=filter-label]").map(input => [input.value,input.parentElement]));
+  const chips = element("span", "card-labels");
+  for (const id of ids) {
+    const row = catalog.get(id);
+    if (!row) continue;
+    const chip = $(".label-chip", row).cloneNode(true);
+    chip.title = $("small", row).textContent;
+    chips.append(chip);
+  }
+  if (chips.childElementCount) parent.append(chips);
+}
+
+function cardElement(task) {
+  const card = element("button","card");
+  card.type = "button";
+  card.id = "card-" + task.id;
+  card.draggable = board().dataset.role !== "viewer";
+  Object.assign(card.dataset, {card:task.id, priority:task.priority, assignee:task.assignee,
+    position:task.position, labels:task.labels.join(",")});
+  card.append(element("strong","card-title",task.title));
+  if (task.description) card.append(element("span","card-summary",task.description));
+  const meta = element("span","card-meta");
+  const priority = element("span","priority " + task.priority);
+  const dot = element("i");
+  dot.setAttribute("aria-hidden","true");
+  priority.append(dot, priorityNames[task.priority]);
+  meta.append(priority);
+  const assignee = Array.from($("#task select[name=assignee]").options).find(option => option.value === task.assignee);
+  if (assignee && task.assignee) meta.append(element("span","person",assignee.textContent));
+  card.append(meta);
+  appendLabels(card,task.labels);
+  setCardGithub(card,task);
+  return card;
+}
+
+async function readPage(path, query) {
+  const reply = await fetch(boardApi() + path + "?" + query, {cache:"no-store"});
+  if ([401,403,404].includes(reply.status)) { location.replace("/"); return null; }
+  if (!reply.ok) throw new Error("Não foi possível carregar as tarefas.");
+  return reply.json();
+}
+
+async function turnLanePage(button) {
+  const lane = button.closest(".lane");
+  const pages = lanePages.get(lane) || [-1];
+  const forward = button.hasAttribute("data-page-next");
+  const cursor = forward ? lane.dataset.next : pages.at(-2);
+  $(".lane-pages",lane).inert = true;
+  try {
+    const page = await readPage("/lanes/" + encodeURIComponent(lane.dataset.lane),
+      new URLSearchParams({after:cursor, labels:selectedLabels()}));
+    if (!page || !lane.isConnected) return;
+    if (page.version !== revision()) {
+      desiredVersion = Math.max(desiredVersion,page.version);
+      await refresh(true);
+      return;
+    }
+    if (forward) pages.push(cursor); else pages.pop();
+    lanePages.set(lane,pages);
+    const cards = $(".cards",lane);
+    cards.replaceChildren(...page.tasks.map(cardElement));
+    tintLabels(cards);
+    lane.dataset.next = page.next ?? "";
+    $("[data-page-next]",lane).hidden = page.next === null;
+    $("[data-page-back]",lane).hidden = pages.length === 1;
+    $(".card",cards)?.focus();
+  } catch (error) { announce(error.message); }
+  finally { $(".lane-pages",lane).inert = false; }
+}
+
+async function showArchive(pages = [""]) {
+  const dialog = $("#archive");
+  const output = $("#archive-status");
+  const query = new URLSearchParams(new FormData($("#archive-search")));
+  query.set("after",pages.at(-1));
+  query.set("labels",query.getAll("archive-label").join(","));
+  query.delete("archive-label");
+  if (dialog.getAttribute("aria-busy") === "true") return;
+  dialog.setAttribute("aria-busy","true");
+  output.textContent = "Carregando…";
+  try {
+    const page = await readPage("/archive",query);
+    if (!page || !dialog.open) return;
+    archivePages = pages;
+    nextArchive = page.next;
+    const rows = page.tasks.map(task => {
+      const row = element("li");
+      row.append(element("strong","",task.title));
+      const day = new Date(task.archived).toLocaleDateString("pt-BR");
+      row.append(element("small","muted",day + " · " + priorityNames[task.priority]));
+      if (task.description) row.append(element("p","card-summary",task.description));
+      appendLabels(row,task.labels);
+      const github = readGithubIssue(task.github);
+      if (github) row.append(github);
+      if (board().dataset.role !== "viewer") {
+        const restore = element("button","quiet","Restaurar");
+        restore.type = "button";
+        restore.dataset.restore = task.id;
+        restore.setAttribute("aria-label","Restaurar " + task.title);
+        restore.dataset.version = page.version;
+        row.append(restore);
+      }
+      return row;
+    });
+    $("#archive-list").replaceChildren(...rows);
+    tintLabels(dialog);
+    $("[data-archive-next]").hidden = nextArchive === null;
+    $("[data-archive-back]").hidden = pages.length === 1;
+    output.textContent = rows.length ? "" : "Nenhuma tarefa arquivada encontrada.";
+  } catch (error) { output.textContent = error.message; }
+  finally { dialog.removeAttribute("aria-busy"); }
+}
+
+async function restoreTask(button) {
+  button.disabled = true;
+  try {
+    const key = button.dataset.retryKey ||= crypto.randomUUID();
+    const result = await post(boardApi(), new URLSearchParams({action:"task.restore",
+      item:button.dataset.restore,version:button.dataset.version,key}));
+    desiredVersion = Math.max(desiredVersion,result.version);
+    await showArchive();
+    $("#archive-search input").focus();
+    announce("Tarefa restaurada.");
+  } catch (error) {
+    $("#archive-status").textContent = error.message;
+    if (error.status === 409) await showArchive();
+  } finally { button.disabled = false; }
+}
+
+async function githubSettings() {
+  const dialog = $("#github-settings");
+  const root = $("#github-settings-content");
+  const status = $("#github-settings-status");
+  status.textContent = "Carregando…";
+  root.replaceChildren();
+  try {
+    const data = await readPage("/github","");
+    if (!data || !dialog.open) return;
+    status.textContent = data.configured
+      ? "Disponível para repositórios públicos autorizados para sua conta."
+      : "A implantação precisa configurar um GitHub App para sincronizar.";
+    const usedNames = new Set(data.integrations.map(entry=>entry.name));
+    const available = data.repositories.filter(entry=>!usedNames.has(entry.name));
+    if (available.length) {
+      const group = element("details","github-settings-group");
+      group.append(element("summary","","Conectar repositório"));
+      const repositories = githubSelect("repository","Repositório",available.map(r=>[r.key,r.name]));
+      group.append(githubForm("github.connect","Conectar repositório",[
+        repositories,...githubFields({title:true,description:true,labels:true,state:true})
+      ]));
+      root.append(group);
+    } else if (!data.integrations.length) {
+      root.append(element("p","muted","Solicite acesso a um repositório ao administrador do Kanbeam."));
+    }
+    for (const entry of data.integrations) {
+      const group = element("details","github-settings-group");
+      const heading = element("summary");
+      heading.append(element("strong","",entry.name),
+        element("small","muted",githubStatus[entry.status]));
+      group.append(heading);
+      group.append(githubForm("github.configure","Salvar configuração",[
+        hiddenField("integration",entry.id),...githubFields(entry)
+      ]));
+      const controls = element("div","github-actions");
+      if (entry.status === "active") {
+        controls.append(githubForm("github.import","Importar issues", [hiddenField("integration",entry.id)]));
+      }
+      const changes = [
+        entry.status === "active" || entry.status === "checking" ? ["pause","Pausar integração"] : ["resume","Revalidar acesso"],
+        ["remove","Remover integração"]
+      ];
+      for (const [action,label] of changes) {
+        controls.append(githubForm("github."+action,label,[hiddenField("integration",entry.id)]));
+      }
+      group.append(controls);
+      root.append(group);
+    }
+    if (data.failures.length) {
+      const failures = element("section","github-settings-group");
+      failures.append(element("h3","","Falhas de sincronização"));
+      for (const failure of data.failures) {
+        const row = element("div","github-failure");
+        row.append(element("p","muted",failure.repository + " · " + failure.error),
+          githubForm("github.retry","Tentar novamente",[hiddenField("job",failure.id)]));
+        failures.append(row);
+      }
+      root.append(failures);
+    }
+  } catch (error) { status.textContent = error.message; }
+}
+
+function hiddenField(name,value) {
+  const field = element("input");
+  Object.assign(field,{name,value,type:"hidden"});
+  return field;
+}
+
+function githubSelect(name,label,options,selected = "") {
+  const field = element("label","",label);
+  const select = element("select");
+  select.name = name;
+  select.required = true;
+  for (const [id,title] of options) select.add(new Option(title,id));
+  if (selected) select.value = selected;
+  field.append(select);
+  return field;
+}
+
+function githubChecks(title,options) {
+  const list = element("fieldset","github-checks");
+  list.append(element("legend","",title));
+  for (const [name,value,label,checked] of options) {
+    const row = element("label","label-row");
+    const input = element("input");
+    Object.assign(input,{name,value,type:"checkbox",checked});
+    row.append(input,label);
+    list.append(row);
+  }
+  return list;
+}
+
+function githubFields(settings) {
+  const lanes = $$(".lane").map(lane=>[lane.dataset.lane,$("h2",lane).textContent,lane.dataset.completes === "true"]);
+  return [
+    githubSelect("new","Coluna de entrada",lanes,settings.new_lane),
+    githubSelect("reopen","Coluna para issues reabertas",lanes,settings.reopen_lane),
+    githubChecks("Colunas que concluem issues",
+      lanes.map(([id,name,completed])=>["done-lane",id,name,settings.done?.includes(id) ?? completed])),
+    githubChecks("Campos sincronizados",[
+      ["title","true","Título",settings.title],["description","true","Descrição",settings.description],
+      ["labels","true","Etiquetas",settings.labels],["state","true","Fechamento e reabertura",settings.state],
+      ["assignees","true","Responsável do GitHub",settings.assignees]
+    ]),
+  ];
+}
+
+function githubForm(action,label,fields) {
+  const form = element("form");
+  form.action = boardApi();
+  form.method = "post";
+  form.dataset.version = String(revision());
+  const submit = element("button",action === "github.connect" || action === "github.configure" ? "primary" : "secondary",label);
+  submit.type = "submit";
+  const error = element("p","form-error");
+  error.setAttribute("role","alert");
+  form.append(hiddenField("action",action),...fields,error,submit);
+  return form;
+}
+
+async function taskGithub(card,dialog) {
+  const pane = $("#task-github");
+  const output = $(".github-task-status",pane);
+  const form = $(".github-create",pane);
+  output.replaceChildren();
+  pane.hidden = true;
+  if (form) form.hidden = true;
+  if (!card) return;
+  const status = card.dataset.githubStatus;
+  const issue = readGithubIssue({repository:card.dataset.githubRepo,number:card.dataset.githubNumber,status});
+  if (issue) {
+    pane.hidden = false;
+    output.append(issue);
+  } else if (["pending","leased","failed"].includes(status)) {
+    pane.hidden = false;
+    output.textContent = status === "failed" ? "Falha ao criar a issue. Consulte Integrações." : "Criação da issue pendente.";
+  } else if (form) {
+    try {
+      const settings = await readPage("/github","");
+      if (!settings || !dialog.open || card !== editingCard) return;
+      const entries = settings.integrations.filter(entry=>entry.status === "active");
+      const select = $("select",form);
+      select.replaceChildren(...entries.map(entry=>new Option(entry.name,entry.id)));
+      pane.hidden = !entries.length;
+      form.hidden = !entries.length;
+      form.open = false;
+    } catch (error) { announce(error.message); }
+  }
+}
+
 function openDialog(id, trigger) {
   const dialog = document.getElementById(id);
   if (!dialog) return;
@@ -128,9 +480,11 @@ function openDialog(id, trigger) {
     form.reset();
     delete form.dataset.retryKey;
     form.dataset.version = String(revision());
-    $(".form-error", form).textContent = "";
+    const error = $(".form-error", form);
+    if (error) error.textContent = "";
   }
   if (id === "task") {
+    editingCard = card;
     const edit = $("form", dialog);
     const readOnly = board().dataset.role === "viewer";
     setField(edit, "action", card ? "task.edit" : "task.create");
@@ -142,10 +496,20 @@ function openDialog(id, trigger) {
     $("h2",dialog).textContent = card ? (readOnly ? "Detalhes da tarefa" : "Editar tarefa") : "Criar tarefa";
     const extras = $(".existing-task",dialog);
     if (extras) extras.hidden = !card;
+    const labels = $(".task-labels",dialog);
+    labels.hidden = !card || !$(".label-row",labels);
+    labels.open = false;
+    const current = (card?.dataset.labels || "").split(",");
+    $(".form-error",labels).textContent = "";
+    for (const input of $$("input[name=task-label]",labels)) {
+      input.checked = current.includes(input.value);
+      input.disabled = readOnly;
+      delete input.dataset.retryKey;
+    }
     for (const control of edit.elements) control.disabled = readOnly;
     $("button[type=submit]",edit).hidden = readOnly;
     if (card) {
-      const index = $$(".card",lane).indexOf(card);
+      const index = Number(card.dataset.position);
       for (const form of $$("form",dialog)) {
         setField(form,"item",card.dataset.card);
         setField(form,"lane",lane.dataset.lane);
@@ -158,10 +522,23 @@ function openDialog(id, trigger) {
       setField(form,"item",lane.dataset.lane);
       setField(form,"title",$("h2",lane).textContent);
       setField(form,"place",String($$(".lane").indexOf(lane)+1));
+      setField(form,"completed",lane.dataset.completes);
     }
   }
+  if (id === "label-filter") {
+    const selected = selectedLabels().split(",");
+    for (const input of $$("input[name=filter-label]",dialog)) input.checked = selected.includes(input.value);
+  }
+  for (const input of $$("[data-label-search]",dialog)) {
+    input.value = "";
+    for (const row of $$("[data-label-row]",dialog)) row.hidden = false;
+  }
+  if (activeDialog() && activeDialog() !== dialog) activeDialog().close();
   dialog.showModal();
   ($("input:not([type=hidden]):not(:disabled)",dialog) || $("button",dialog))?.focus();
+  if (id === "archive") showArchive();
+  if (id === "github-settings") githubSettings();
+  if (id === "task") taskGithub(card,dialog);
 }
 
 document.addEventListener("click", event => {
@@ -175,14 +552,73 @@ document.addEventListener("click", event => {
     button.setAttribute("aria-expanded", String($("#sidebar").classList.toggle("open")));
   } else if (button.hasAttribute("data-close")) {
     button.closest("dialog").close();
+  } else if (button.matches("[data-page-next],[data-page-back]")) {
+    turnLanePage(button);
+  } else if (button.hasAttribute("data-archive-next")) {
+    showArchive([...archivePages,nextArchive]);
+  } else if (button.hasAttribute("data-archive-back")) {
+    showArchive(archivePages.slice(0,-1));
+  } else if (button.dataset.restore) {
+    restoreTask(button);
+  } else if (button.hasAttribute("data-clear-labels")) {
+    location.assign(location.pathname);
   } else if (button.dataset.open) {
     openDialog(button.dataset.open, button);
   } else if (button.dataset.card) {
     openDialog("task", button);
   }
 });
+
+document.addEventListener("input", event => {
+  if (!event.target.hasAttribute("data-label-search")) return;
+  const area = event.target.closest("details,dialog");
+  const term = event.target.value.trim().toLocaleLowerCase();
+  for (const row of $$("[data-label-row]",area)) {
+    row.hidden = !($("summary",row) || row).textContent.toLocaleLowerCase().includes(term);
+  }
+});
+
+document.addEventListener("change", async event => {
+  const input = event.target;
+  if (!input.matches("input[name=task-label]") || !editingCard || labelBusy) return;
+  const dialog = $("#task");
+  const labels = $(".task-labels",dialog);
+  const action = input.checked ? "task.label_add" : "task.label_remove";
+  const version = $("form",dialog).dataset.version;
+  const item = editingCard.dataset.card;
+  const signature = version + action;
+  if (input.dataset.signature !== signature) delete input.dataset.retryKey;
+  input.dataset.signature = signature;
+  const key = input.dataset.retryKey ||= crypto.randomUUID();
+  const output = $(".form-error",labels);
+  output.textContent = "";
+  labelBusy = true;
+  labels.inert = true;
+  try {
+    const result = await post(boardApi(),new URLSearchParams({action,item,label:input.value,version,key}));
+    delete input.dataset.retryKey;
+    desiredVersion = Math.max(desiredVersion,result.version);
+    for (const form of $$("form",dialog)) form.dataset.version = result.version;
+    editingCard.dataset.labels = $$("input[name=task-label]:checked",labels).map(el=>el.value).join(",");
+    refresh();
+  } catch (error) {
+    input.checked = !input.checked;
+    output.textContent = error.message;
+    if (error.status === 409) refreshAgain = true;
+  } finally {
+    labels.inert = false;
+    labelBusy = false;
+    if (dialog.open) input.focus();
+  }
+});
 document.addEventListener("close", () => { if (refreshAgain || desiredVersion > revision()) refresh(true); }, true);
 document.addEventListener("keydown", event => {
+  const dialog = activeDialog();
+  if (event.key === "Escape" && dialog) {
+    event.preventDefault();
+    dialog.close();
+    return;
+  }
   if (event.key.toLowerCase() !== "n" || event.ctrlKey || event.altKey || event.metaKey || activeDialog()
       || event.target.closest("input,textarea,select,[contenteditable]")) return;
   const trigger = $(".add-task");
@@ -192,13 +628,26 @@ document.addEventListener("keydown", event => {
 document.addEventListener("submit", async event => {
   const form = event.target;
   event.preventDefault();
+  if (form.id === "archive-search") { showArchive(); return; }
+  if (form.id === "label-filter-form") {
+    const labels = new FormData(form).getAll("filter-label");
+    const query = labels.length ? "?" + new URLSearchParams({labels:labels.join(",")}) : "";
+    location.assign(location.pathname + query);
+    return;
+  }
   const submit = $("button[type=submit]",form);
   if (submit.disabled) return;
   const data = new URLSearchParams(new FormData(form));
   const action = data.get("action") || "";
+  if (action === "github.remove" && !window.confirm("Remover esta integração e seus vínculos com issues?")) return;
+  if (action === "github.connect" || action === "github.configure") {
+    data.set("done",data.getAll("done-lane").join(","));
+    data.delete("done-lane");
+  }
   if (action.endsWith(".delete") || action === "member.remove") {
     const messages = {"board.delete":"Excluir o quadro com todas as tarefas e o histórico?",
-      "lane.delete":"Excluir esta coluna vazia?", "task.delete":"Excluir esta tarefa?", "member.remove":"Remover o acesso deste participante?"};
+      "lane.delete":"Excluir esta coluna vazia?", "task.delete":"Excluir esta tarefa?", "member.remove":"Remover o acesso deste participante?",
+      "label.delete":"Excluir a etiqueta de todas as tarefas deste quadro?"};
     if (!window.confirm(messages[action])) return;
   }
   if (data.has("place")) {
@@ -231,7 +680,8 @@ document.addEventListener("submit", async event => {
       form.closest("dialog")?.close();
       desiredVersion = Math.max(desiredVersion, result.version);
       await refresh(true);
-      announce("Alteração salva.");
+      announce(["github.connect","github.resume","github.import","github.retry","github.create_issue"].includes(action)
+        ? "Solicitação salva. A sincronização está pendente." : "Alteração salva.");
     }
   } catch (failure) {
     error.textContent = failure.status ? failure.message : "Conexão interrompida. Tente salvar novamente.";
@@ -270,11 +720,15 @@ document.addEventListener("drop", async event => {
   event.preventDefault();
   const {card,version,key} = dragged;
   const before = event.target.closest(".card");
-  const remaining = $$(".card",lane).filter(other => other !== card);
+  const source = card.closest(".lane");
   clearDrop();
   dragged = null;
   if (card === before) return;
-  const position = before ? remaining.indexOf(before) : remaining.length;
+  const same = source === lane;
+  const previousPosition = Number(card.dataset.position);
+  const position = before
+    ? Number(before.dataset.position) - (same && previousPosition < Number(before.dataset.position) ? 1 : 0)
+    : Number(lane.dataset.total) - (same ? 1 : 0);
   const data = new URLSearchParams({ action:"task.move", key, version, item:card.dataset.card, lane:lane.dataset.lane, position });
   try {
     const result = await post("/api/boards/"+board().dataset.id,data);
@@ -285,4 +739,5 @@ document.addEventListener("drop", async event => {
 document.addEventListener("dragend", () => { dragged = null; clearDrop(); refresh(); });
 window.addEventListener("pagehide", () => { leaving = true; clearTimeout(reconnectTimer); socket?.close(); });
 window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+tintLabels();
 connect();

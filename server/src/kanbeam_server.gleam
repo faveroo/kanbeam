@@ -11,6 +11,7 @@ import gleam/string
 import gleam/uri
 import kanbeam/auth
 import kanbeam/beam/rooms
+import kanbeam/github_worker
 import kanbeam/maintenance
 import kanbeam/socket
 import kanbeam/web
@@ -56,6 +57,7 @@ pub fn main() {
     |> supervisor.add(pog.supervised(config))
     |> supervisor.add(supervision.supervisor(rooms.start))
     |> supervisor.add(supervision.worker(fn() { maintenance.start(db) }))
+    |> supervisor.add(supervision.worker(fn() { github_worker.start(db) }))
     |> supervisor.add(mist.supervised(server))
     |> supervisor.start()
   process.sleep_forever()

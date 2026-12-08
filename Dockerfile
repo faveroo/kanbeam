@@ -8,13 +8,13 @@ RUN gleam export erlang-shipment
 FROM python:3.12-slim AS migrate
 WORKDIR /work
 RUN pip install --no-cache-dir 'psycopg[binary]==3.3.9'
-COPY scripts/migrate.py scripts/runtime_role.py ./scripts/
+COPY scripts/migrate.py scripts/runtime_role.py scripts/github_access.py ./scripts/
 COPY db ./db
 USER 65534:65534
 CMD ["sh", "-ec", "python scripts/migrate.py && python scripts/runtime_role.py"]
 
 FROM ghcr.io/gleam-lang/gleam:v1.19.2-erlang-slim@sha256:ceb69ea64b98c0b327480ad8eab48ce0dda1fff83e014c183ec801e50daa4835 AS app
-RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /build/build/erlang-shipment/ ./
 COPY server/public ./public
