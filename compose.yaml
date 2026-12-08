@@ -29,6 +29,9 @@ services:
     environment:
       DATABASE_URL: postgres://kanbeam_app:${APP_DB_PASSWORD}@db/kanbeam
       APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in .env}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_KEY_FILE: ${GITHUB_APP_KEY_FILE:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
