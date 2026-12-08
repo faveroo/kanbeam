@@ -95,7 +95,9 @@ fn prepare(kind: String, fields: Fields) -> Result(Fields, Failure) {
     | "lane.create"
     | "lane.rename"
     | "task.create"
-    | "task.edit" -> {
+    | "task.edit"
+    | "label.create"
+    | "label.edit" -> {
       use title <- result.try(
         label.clean(field(fields, "title"))
         |> result.replace_error(storage.Invalid),
@@ -134,9 +136,18 @@ pub fn command(db: pog.Connection, user: String, id: String, fields: Fields) {
     False -> Error(storage.Invalid)
     True ->
       rooms.run(id, fn() {
+        let statement = case kind {
+          "label.create"
+          | "label.edit"
+          | "label.delete"
+          | "task.label_add"
+          | "task.label_remove" ->
+            "select board_label_command($1,$2,$3,$4,$5,$6::text::jsonb)"
+          _ -> "select board_command($1,$2,$3,$4,$5,$6::text::jsonb)"
+        }
         storage.one(
           db,
-          "select board_command($1,$2,$3,$4,$5,$6::text::jsonb)",
+          statement,
           [
             pog.text(user),
             pog.text(id),

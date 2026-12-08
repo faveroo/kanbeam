@@ -14,3 +14,4 @@ with psycopg.connect(os.environ["DATABASE_URL"]) as db:
     db.execute("GRANT SELECT, INSERT, DELETE ON sessions TO kanbeam_app")
     db.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON boards, members, lanes, tasks, login_limits TO kanbeam_app")
     db.execute("GRANT SELECT, INSERT ON board_receipts, changes TO kanbeam_app")
+    db.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON labels, task_labels TO kanbeam_app")

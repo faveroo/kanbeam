@@ -138,3 +138,37 @@ class BoardCommands(unittest.TestCase):
         self.db.execute("DELETE FROM boards WHERE id=%s", (self.board,))
         self.db.execute("DELETE FROM accounts WHERE id=ANY(%s)", ([self.owner, self.viewer, self.stranger],))
         self.db.commit()
+
+    def test_labels_are_case_insensitive_and_board_scoped(self):
+        def label(action, arguments, version=1, user=None, board=None):
+            return self.scalar("SELECT board_label_command(%s,%s,%s,%s,%s,%s)",
+                               user or self.owner, board or self.board, version,
+                               uuid4().hex, action, Jsonb(arguments))
+
+        self.assertEqual(label("label.create", {"title": " Bug ", "color": "#A0BCDE"}), 2)
+        bug = self.scalar("SELECT id FROM labels WHERE board_id=%s AND name='Bug'", self.board)
+        with self.assertRaises(psycopg.errors.UniqueViolation), self.db.transaction():
+            label("label.create", {"title": "BUG", "color": "#ff0000"}, 2)
+        with self.assertRaises(psycopg.Error) as failure, self.db.transaction():
+            label("label.delete", {"label": bug}, 2, user=self.viewer)
+        self.assertEqual(failure.exception.sqlstate, "KB403")
+        label("label.create", {"title": "UX", "color": "#abcdef"}, 2)
+        ux = self.scalar("SELECT id FROM labels WHERE board_id=%s AND name='UX'", self.board)
+        item = self.task("card")
+        label("task.label_add", {"item": item, "label": bug}, 4)
+        label("task.label_add", {"item": item, "label": ux}, 5)
+        second = self.scalar("SELECT create_board(%s,%s,'Other')", self.owner, uuid4().hex)
+        label("label.create", {"title": "Bug", "color": "#abcdef"}, board=second)
+        foreign = self.scalar("SELECT id FROM labels WHERE board_id=%s", second)
+        with self.assertRaises(psycopg.Error) as failure, self.db.transaction():
+            label("task.label_add", {"item": item, "label": foreign}, 6)
+        self.assertEqual(failure.exception.sqlstate, "KB404")
+        with self.assertRaises(psycopg.errors.ForeignKeyViolation), self.db.transaction():
+            self.db.execute("INSERT INTO task_labels VALUES (%s,%s,%s)", (self.board, item, foreign))
+        label("label.edit", {"label": bug, "title": "Defect", "color": "#abcdef", "description": "Report"}, 6)
+        self.assertEqual(self.scalar("SELECT count(*) FROM task_labels WHERE task_id=%s", item), 2)
+        label("task.label_remove", {"item": item, "label": ux}, 7)
+        self.command("task.archive", {"item": item}, 8)
+        self.assertEqual(self.scalar("SELECT label_id FROM task_labels WHERE task_id=%s", item), bug)
+        label("label.delete", {"label": bug}, 9)
+        self.assertEqual(self.scalar("SELECT count(*) FROM task_labels WHERE task_id=%s", item), 0)
