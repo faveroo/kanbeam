@@ -82,6 +82,7 @@ async function refresh(force = false) {
     if (Number(next.dataset.version) < revision()) return;
     const focus = document.activeElement?.id;
     const lanes = $(".lanes", board());
+    tintLabels(next);
     const oldLanes = new Map($$(".lane", lanes).map(lane => [lane.dataset.lane, lane]));
     for (const incoming of $$(".lane", next)) {
       const previous = oldLanes.get(incoming.dataset.lane);
@@ -91,7 +92,6 @@ async function refresh(force = false) {
     }
     const offset = lanes.scrollLeft;
     board().replaceWith(next);
-    tintLabels(next);
     if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
     $(".lanes", board()).scrollLeft = offset;
     $("#sidebar nav").replaceWith($("#sidebar nav", doc));
@@ -146,8 +146,52 @@ function element(tag, className, content) {
 }
 
 const priorityNames = {low:"Baixa",medium:"Média",high:"Alta"};
+const githubStatus = {active:"Ativa",checking:"Verificando acesso",paused:"Pausada",
+  blocked:"Acesso indisponível",synced:"Sincronizada",pending:"Sincronização pendente",
+  leased:"Sincronização pendente",failed:"Falha de sincronização"};
+
+function githubMark() {
+  const icon = element("img");
+  icon.src = "/assets/github-mark.svg";
+  icon.alt = "GitHub";
+  return icon;
+}
+
+function githubIssueLink(issue) {
+  if (!issue || !/^[\w-]+\/[\w.-]+$/.test(issue.repository) || !Number.isSafeInteger(Number(issue.number))) {
+    return null;
+  }
+  const link = element("a","github-card");
+  link.href = "https://github.com/" + issue.repository + "/issues/" + issue.number;
+  link.append(githubMark(), "#" + issue.number);
+  link.setAttribute("aria-label","Abrir issue #" + issue.number + " no GitHub");
+  return link;
+}
+
+function readGithubIssue(info) {
+  const link = githubIssueLink(info);
+  if (!link) return null;
+  const block = element("span","github-issue");
+  block.append(link, element("small","muted",githubStatus[info.status]));
+  return block;
+}
+
+function setCardGithub(card, task) {
+  const issue = task.github;
+  const status = issue?.status || task.github_request || "";
+  Object.assign(card.dataset, {githubRepo:issue?.repository || "",githubNumber:issue?.number || "",githubStatus:status});
+  if (issue) {
+    const meta = element("small","github-card");
+    meta.append(githubMark(),"#" + issue.number);
+    if (status !== "synced") meta.append(" · " + githubStatus[status]);
+    card.append(meta);
+  } else if (["pending","leased","failed"].includes(status)) {
+    card.append(element("small","github-card",status === "failed" ? "Falha ao criar issue" : "Criação da issue pendente"));
+  }
+}
 
 function appendLabels(parent, ids) {
+  if (!ids.length) return;
   const catalog = new Map($$("#label-filter input[name=filter-label]").map(input => [input.value,input.parentElement]));
   const chips = element("span", "card-labels");
   for (const id of ids) {
@@ -179,6 +223,7 @@ function cardElement(task) {
   if (assignee && task.assignee) meta.append(element("span","person",assignee.textContent));
   card.append(meta);
   appendLabels(card,task.labels);
+  setCardGithub(card,task);
   return card;
 }
 
@@ -239,6 +284,8 @@ async function showArchive(pages = [""]) {
       row.append(element("small","muted",day + " · " + priorityNames[task.priority]));
       if (task.description) row.append(element("p","card-summary",task.description));
       appendLabels(row,task.labels);
+      const github = readGithubIssue(task.github);
+      if (github) row.append(github);
       if (board().dataset.role !== "viewer") {
         const restore = element("button","quiet","Restaurar");
         restore.type = "button";
@@ -272,6 +319,156 @@ async function restoreTask(button) {
     $("#archive-status").textContent = error.message;
     if (error.status === 409) await showArchive();
   } finally { button.disabled = false; }
+}
+
+async function githubSettings() {
+  const dialog = $("#github-settings");
+  const root = $("#github-settings-content");
+  const status = $("#github-settings-status");
+  status.textContent = "Carregando…";
+  root.replaceChildren();
+  try {
+    const data = await readPage("/github","");
+    if (!data || !dialog.open) return;
+    status.textContent = data.configured
+      ? "Disponível para repositórios públicos autorizados para sua conta."
+      : "A implantação precisa configurar um GitHub App para sincronizar.";
+    const usedNames = new Set(data.integrations.map(entry=>entry.name));
+    const available = data.repositories.filter(entry=>!usedNames.has(entry.name));
+    if (available.length) {
+      const group = element("details","github-settings-group");
+      group.append(element("summary","","Conectar repositório"));
+      const repositories = githubSelect("repository","Repositório",available.map(r=>[r.key,r.name]));
+      group.append(githubForm("github.connect","Conectar repositório",[
+        repositories,...githubFields({title:true,description:true,labels:true,state:true})
+      ]));
+      root.append(group);
+    } else if (!data.integrations.length) {
+      root.append(element("p","muted","Solicite acesso a um repositório ao administrador do Kanbeam."));
+    }
+    for (const entry of data.integrations) {
+      const group = element("details","github-settings-group");
+      const heading = element("summary");
+      heading.append(element("strong","",entry.name),
+        element("small","muted",githubStatus[entry.status]));
+      group.append(heading);
+      group.append(githubForm("github.configure","Salvar configuração",[
+        hiddenField("integration",entry.id),...githubFields(entry)
+      ]));
+      const controls = element("div","github-actions");
+      if (entry.status === "active") {
+        controls.append(githubForm("github.import","Importar issues", [hiddenField("integration",entry.id)]));
+      }
+      const changes = [
+        entry.status === "active" || entry.status === "checking" ? ["pause","Pausar integração"] : ["resume","Revalidar acesso"],
+        ["remove","Remover integração"]
+      ];
+      for (const [action,label] of changes) {
+        controls.append(githubForm("github."+action,label,[hiddenField("integration",entry.id)]));
+      }
+      group.append(controls);
+      root.append(group);
+    }
+    if (data.failures.length) {
+      const failures = element("section","github-settings-group");
+      failures.append(element("h3","","Falhas de sincronização"));
+      for (const failure of data.failures) {
+        const row = element("div","github-failure");
+        row.append(element("p","muted",failure.repository + " · " + failure.error),
+          githubForm("github.retry","Tentar novamente",[hiddenField("job",failure.id)]));
+        failures.append(row);
+      }
+      root.append(failures);
+    }
+  } catch (error) { status.textContent = error.message; }
+}
+
+function hiddenField(name,value) {
+  const field = element("input");
+  Object.assign(field,{name,value,type:"hidden"});
+  return field;
+}
+
+function githubSelect(name,label,options,selected = "") {
+  const field = element("label","",label);
+  const select = element("select");
+  select.name = name;
+  select.required = true;
+  for (const [id,title] of options) select.add(new Option(title,id));
+  if (selected) select.value = selected;
+  field.append(select);
+  return field;
+}
+
+function githubChecks(title,options) {
+  const list = element("fieldset","github-checks");
+  list.append(element("legend","",title));
+  for (const [name,value,label,checked] of options) {
+    const row = element("label","label-row");
+    const input = element("input");
+    Object.assign(input,{name,value,type:"checkbox",checked});
+    row.append(input,label);
+    list.append(row);
+  }
+  return list;
+}
+
+function githubFields(settings) {
+  const lanes = $$(".lane").map(lane=>[lane.dataset.lane,$("h2",lane).textContent,lane.dataset.completes === "true"]);
+  return [
+    githubSelect("new","Coluna de entrada",lanes,settings.new_lane),
+    githubSelect("reopen","Coluna para issues reabertas",lanes,settings.reopen_lane),
+    githubChecks("Colunas que concluem issues",
+      lanes.map(([id,name,completed])=>["done-lane",id,name,settings.done?.includes(id) ?? completed])),
+    githubChecks("Campos sincronizados",[
+      ["title","true","Título",settings.title],["description","true","Descrição",settings.description],
+      ["labels","true","Etiquetas",settings.labels],["state","true","Fechamento e reabertura",settings.state],
+      ["assignees","true","Responsável do GitHub",settings.assignees]
+    ]),
+  ];
+}
+
+function githubForm(action,label,fields) {
+  const form = element("form");
+  form.action = boardApi();
+  form.method = "post";
+  form.dataset.version = String(revision());
+  const submit = element("button",action === "github.connect" || action === "github.configure" ? "primary" : "secondary",label);
+  submit.type = "submit";
+  const error = element("p","form-error");
+  error.setAttribute("role","alert");
+  form.append(hiddenField("action",action),...fields,error,submit);
+  return form;
+}
+
+async function taskGithub(card,dialog) {
+  const pane = $("#task-github");
+  const output = $(".github-task-status",pane);
+  const form = $(".github-create",pane);
+  output.replaceChildren();
+  pane.hidden = true;
+  if (form) form.hidden = true;
+  if (!card) return;
+  const status = card.dataset.githubStatus;
+  const issue = readGithubIssue({repository:card.dataset.githubRepo,number:card.dataset.githubNumber,status});
+  if (issue) {
+    pane.hidden = false;
+    output.append(issue);
+  } else if (["pending","leased","failed"].includes(status)) {
+    pane.hidden = false;
+    output.textContent = status === "failed" ? "Falha ao criar a issue. Consulte Integrações." : "Criação da issue pendente.";
+  } else if (form) {
+    try {
+      const settings = await readPage("/github","");
+      if (!settings || !dialog.open || card !== editingCard) return;
+      const entries = settings.integrations.filter(entry=>entry.status === "active");
+      const select = $("select",form);
+      select.replaceChildren(...entries.map(entry=>new Option(entry.name,entry.id)));
+      pane.hidden = !entries.length;
+      form.hidden = !entries.length;
+      form.open = false;
+    } catch (error) { announce(error.message); }
+  }
 }
 
 function openDialog(id, trigger) {
@@ -340,6 +537,8 @@ function openDialog(id, trigger) {
   dialog.showModal();
   ($("input:not([type=hidden]):not(:disabled)",dialog) || $("button",dialog))?.focus();
   if (id === "archive") showArchive();
+  if (id === "github-settings") githubSettings();
+  if (id === "task") taskGithub(card,dialog);
 }
 
 document.addEventListener("click", event => {
@@ -414,6 +613,12 @@ document.addEventListener("change", async event => {
 });
 document.addEventListener("close", () => { if (refreshAgain || desiredVersion > revision()) refresh(true); }, true);
 document.addEventListener("keydown", event => {
+  const dialog = activeDialog();
+  if (event.key === "Escape" && dialog) {
+    event.preventDefault();
+    dialog.close();
+    return;
+  }
   if (event.key.toLowerCase() !== "n" || event.ctrlKey || event.altKey || event.metaKey || activeDialog()
       || event.target.closest("input,textarea,select,[contenteditable]")) return;
   const trigger = $(".add-task");
@@ -434,6 +639,11 @@ document.addEventListener("submit", async event => {
   if (submit.disabled) return;
   const data = new URLSearchParams(new FormData(form));
   const action = data.get("action") || "";
+  if (action === "github.remove" && !window.confirm("Remover esta integração e seus vínculos com issues?")) return;
+  if (action === "github.connect" || action === "github.configure") {
+    data.set("done",data.getAll("done-lane").join(","));
+    data.delete("done-lane");
+  }
   if (action.endsWith(".delete") || action === "member.remove") {
     const messages = {"board.delete":"Excluir o quadro com todas as tarefas e o histórico?",
       "lane.delete":"Excluir esta coluna vazia?", "task.delete":"Excluir esta tarefa?", "member.remove":"Remover o acesso deste participante?",
@@ -470,7 +680,8 @@ document.addEventListener("submit", async event => {
       form.closest("dialog")?.close();
       desiredVersion = Math.max(desiredVersion, result.version);
       await refresh(true);
-      announce("Alteração salva.");
+      announce(["github.connect","github.resume","github.import","github.retry","github.create_issue"].includes(action)
+        ? "Solicitação salva. A sincronização está pendente." : "Alteração salva.");
     }
   } catch (failure) {
     error.textContent = failure.status ? failure.message : "Conexão interrompida. Tente salvar novamente.";
@@ -486,7 +697,7 @@ document.addEventListener("submit", async event => {
 
 document.addEventListener("dragstart", event => {
   const card = event.target.closest('.card[draggable="true"]');
-  if (!card || selectedLabels()) { if (card) event.preventDefault(); return; }
+  if (!card) return;
   dragged = {card, version:revision(), key:crypto.randomUUID()};
   event.dataTransfer.effectAllowed = "move";
   event.dataTransfer.setData("text/plain", card.dataset.card);

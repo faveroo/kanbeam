@@ -13,7 +13,13 @@ pub type Card {
     assignee: String,
     position: Int,
     labels: List(String),
+    github: Option(ExternalIssue),
+    github_request: Option(String),
   )
+}
+
+pub type ExternalIssue {
+  ExternalIssue(repository: String, number: Int, status: String)
 }
 
 pub type Lane {
@@ -62,7 +68,26 @@ fn card() {
   use assignee <- d.field("assignee", d.string)
   use position <- d.field("position", d.int)
   use labels <- d.field("labels", d.list(d.string))
-  d.success(Card(id, title, description, priority, assignee, position, labels))
+  use github <- d.field("github", d.optional(external_issue()))
+  use github_request <- d.field("github_request", d.optional(d.string))
+  d.success(Card(
+    id,
+    title,
+    description,
+    priority,
+    assignee,
+    position,
+    labels,
+    github,
+    github_request,
+  ))
+}
+
+fn external_issue() {
+  use repository <- d.field("repository", d.string)
+  use number <- d.field("number", d.int)
+  use status <- d.field("status", d.string)
+  d.success(ExternalIssue(repository, number, status))
 }
 
 fn lane() {

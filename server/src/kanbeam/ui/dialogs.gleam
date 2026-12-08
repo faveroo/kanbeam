@@ -245,6 +245,25 @@ fn tasks(b: Board) {
       label_choices(b, "task-label"),
       h.p([a.class("form-error"), c.attr("role", "alert")], []),
     ]),
+    h.section([a.id("task-github"), a.hidden(True)], [
+      h.p([a.class("github-task-status")], []),
+      case b.role == "owner" {
+        True ->
+          h.details([a.class("github-create"), a.hidden(True)], [
+            h.summary([], [text("Criar issue no GitHub")]),
+            command(
+              b,
+              "github.create_issue",
+              [
+                c.hidden("item", ""),
+                c.choice("Repositório", "integration", []),
+              ],
+              "Criar issue",
+            ),
+          ])
+        False -> none()
+      },
+    ]),
     case b.role == "viewer" {
       True -> none()
       False ->
@@ -356,6 +375,21 @@ fn activity(kind: String) {
 pub fn board(b: Board) {
   fragment([
     tasks(b),
+    case b.role == "owner" {
+      True ->
+        c.dialog("github-settings", "Integrações do quadro", [
+          h.p(
+            [
+              a.id("github-settings-status"),
+              c.attr("role", "status"),
+              a.class("muted"),
+            ],
+            [],
+          ),
+          h.div([a.id("github-settings-content")], []),
+        ])
+      False -> none()
+    },
     participants(b),
     archive(b),
     label_filter(b),
@@ -399,6 +433,7 @@ pub fn board(b: Board) {
       case b.role == "owner" {
         True ->
           fragment([
+            c.button("Integrações", "github-settings", "secondary"),
             command(
               b,
               "board.archive_settings",

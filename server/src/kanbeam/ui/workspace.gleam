@@ -150,6 +150,14 @@ fn card_view(
     "medium" -> "Média"
     _ -> "Baixa"
   }
+  let #(repository, number, sync) = case card.github {
+    Some(issue) -> #(
+      issue.repository,
+      int.to_string(issue.number),
+      issue.status,
+    )
+    None -> #("", "", option.unwrap(card.github_request, ""))
+  }
   h.button(
     [
       a.type_("button"),
@@ -160,6 +168,9 @@ fn card_view(
       c.attr("data-assignee", card.assignee),
       c.attr("data-position", int.to_string(card.position)),
       c.attr("data-labels", string.join(card.labels, ",")),
+      c.attr("data-github-repo", repository),
+      c.attr("data-github-number", number),
+      c.attr("data-github-status", sync),
       c.attr("draggable", case editable {
         True -> "true"
         False -> "false"
@@ -203,6 +214,30 @@ fn card_view(
               }
             }),
           )
+      },
+      case number {
+        "" ->
+          case sync {
+            "pending" | "leased" ->
+              h.small([a.class("github-card")], [
+                text("Criação da issue pendente"),
+              ])
+            "failed" ->
+              h.small([a.class("github-card")], [text("Falha ao criar issue")])
+            _ -> none()
+          }
+        _ ->
+          h.small([a.class("github-card")], [
+            h.img([a.src("/assets/github-mark.svg"), a.alt("GitHub")]),
+            text("#" <> number),
+            text(case sync {
+              "active" | "synced" -> ""
+              "pending" -> " · Pendente"
+              "paused" -> " · Pausada"
+              "checking" -> " · Verificando"
+              _ -> " · Falha de sincronização"
+            }),
+          ])
       },
     ],
   )
