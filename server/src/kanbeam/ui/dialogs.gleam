@@ -1,4 +1,6 @@
+import gleam/int
 import gleam/list
+import gleam/option
 import kanbeam/auth
 import kanbeam/ui/components as c
 import kanbeam/ui/snapshot.{type Board}
@@ -49,6 +51,156 @@ fn remove(b: Board, kind: String, label: String) {
   ])
 }
 
+fn label_choices(b: Board, name: String) {
+  h.div(
+    [a.class("label-options")],
+    list.map(b.labels, fn(label) {
+      h.label([a.class("label-row"), c.attr("data-label-row", "")], [
+        h.input([a.type_("checkbox"), a.name(name), a.value(label.id)]),
+        h.span(
+          [a.class("label-chip"), c.attr("data-label-color", label.color)],
+          [text(label.name)],
+        ),
+        h.small([], [text(label.description)]),
+      ])
+    }),
+  )
+}
+
+fn labels(b: Board) {
+  let inputs = [
+    title_input("Nome da etiqueta", "50"),
+    c.input("Cor", "color", "color", "#388465", []),
+    c.input("Descrição (opcional)", "description", "text", "", [
+      c.attr("maxlength", "255"),
+    ]),
+  ]
+  c.dialog("labels", "Etiquetas do quadro", [
+    h.details([], [
+      h.summary([], [text("Criar etiqueta")]),
+      command(b, "label.create", inputs, "Criar etiqueta"),
+    ]),
+    c.input("Pesquisar etiquetas", "q", "search", "", [
+      c.attr("data-label-search", ""),
+    ]),
+    h.div(
+      [a.class("label-library")],
+      list.map(b.labels, fn(label) {
+        h.details([c.attr("data-label-row", "")], [
+          h.summary([], [
+            h.span(
+              [a.class("label-chip"), c.attr("data-label-color", label.color)],
+              [text(label.name)],
+            ),
+            h.small([a.class("muted")], [text(label.description)]),
+          ]),
+          command(
+            b,
+            "label.edit",
+            [
+              c.hidden("label", label.id),
+              c.input("Nome da etiqueta", "title", "text", label.name, [
+                a.required(True),
+                c.attr("maxlength", "50"),
+              ]),
+              c.input("Cor", "color", "color", label.color, []),
+              c.input(
+                "Descrição (opcional)",
+                "description",
+                "text",
+                label.description,
+                [c.attr("maxlength", "255")],
+              ),
+            ],
+            "Salvar etiqueta",
+          ),
+          command(
+            b,
+            "label.delete",
+            [c.hidden("label", label.id)],
+            "Excluir etiqueta",
+          ),
+        ])
+      }),
+    ),
+  ])
+}
+
+fn label_filter(b: Board) {
+  c.dialog("label-filter", "Filtrar por etiquetas", [
+    h.form([a.id("label-filter-form")], [
+      c.input("Pesquisar etiquetas", "q", "search", "", [
+        c.attr("data-label-search", ""),
+      ]),
+      h.p([a.class("muted")], [
+        text("As tarefas devem ter todas as etiquetas selecionadas."),
+      ]),
+      label_choices(b, "filter-label"),
+      h.button([a.type_("submit"), a.class("primary")], [text("Aplicar filtro")]),
+      h.button(
+        [a.type_("button"), a.class("quiet"), c.attr("data-clear-labels", "")],
+        [text("Limpar filtro")],
+      ),
+    ]),
+  ])
+}
+
+fn archive(b: Board) {
+  c.dialog("archive", "Tarefas arquivadas", [
+    h.form([a.id("archive-search")], [
+      c.input("Pesquisar tarefas", "q", "search", "", [
+        c.attr("maxlength", "120"),
+      ]),
+      h.div([a.class("pair")], [
+        c.choice("Coluna", "lane", [
+          c.option("", "Todas"),
+          ..list.map(b.lanes, fn(l) { c.option(l.id, l.title) })
+        ]),
+        c.choice("Prioridade", "priority", [
+          c.option("", "Todas"),
+          c.option("high", "Alta"),
+          c.option("medium", "Média"),
+          c.option("low", "Baixa"),
+        ]),
+      ]),
+      case b.labels {
+        [] -> none()
+        _ ->
+          h.details([], [
+            h.summary([], [text("Etiquetas")]),
+            label_choices(b, "archive-label"),
+          ])
+      },
+      h.button([a.type_("submit"), a.class("secondary")], [text("Buscar")]),
+    ]),
+    h.p(
+      [a.id("archive-status"), c.attr("role", "status"), a.class("muted")],
+      [],
+    ),
+    h.ul([a.id("archive-list"), a.class("archive-list")], []),
+    h.div([a.class("lane-pages")], [
+      h.button(
+        [
+          a.type_("button"),
+          a.class("quiet"),
+          c.attr("data-archive-back", ""),
+          a.hidden(True),
+        ],
+        [text("Anterior")],
+      ),
+      h.button(
+        [
+          a.type_("button"),
+          a.class("quiet"),
+          c.attr("data-archive-next", ""),
+          a.hidden(True),
+        ],
+        [text("Próxima página")],
+      ),
+    ]),
+  ])
+}
+
 fn tasks(b: Board) {
   let people = list.map(b.members, fn(m) { c.option(m.id, m.name) })
   let lanes = list.map(b.lanes, fn(l) { c.option(l.id, l.title) })
@@ -85,6 +237,14 @@ fn tasks(b: Board) {
       ],
       "Salvar tarefa",
     ),
+    h.details([a.class("task-labels"), a.hidden(True)], [
+      h.summary([], [text("Etiquetas da tarefa")]),
+      c.input("Pesquisar etiquetas", "q", "search", "", [
+        c.attr("data-label-search", ""),
+      ]),
+      label_choices(b, "task-label"),
+      h.p([a.class("form-error"), c.attr("role", "alert")], []),
+    ]),
     case b.role == "viewer" {
       True -> none()
       False ->
@@ -107,6 +267,7 @@ fn tasks(b: Board) {
               "Mover",
             ),
           ]),
+          command(b, "task.archive", [c.hidden("item", "")], "Arquivar tarefa"),
           remove(b, "task.delete", "Excluir tarefa"),
         ])
     },
@@ -174,6 +335,14 @@ fn activity(kind: String) {
     "task.edit" -> "editou a tarefa"
     "task.move" -> "moveu a tarefa"
     "task.delete" -> "excluiu a tarefa"
+    "task.archive" -> "arquivou a tarefa"
+    "task.restore" -> "restaurou a tarefa"
+    "task.auto_archive" -> "arquivou automaticamente"
+    "label.create" -> "criou a etiqueta"
+    "label.edit" -> "editou a etiqueta"
+    "label.delete" -> "excluiu a etiqueta"
+    "task.label_add" -> "adicionou a etiqueta"
+    "task.label_remove" -> "removeu a etiqueta"
     "lane.create" -> "criou a coluna"
     "lane.rename" -> "renomeou a coluna"
     "lane.move" -> "moveu uma coluna"
@@ -188,6 +357,12 @@ pub fn board(b: Board) {
   fragment([
     tasks(b),
     participants(b),
+    archive(b),
+    label_filter(b),
+    case b.role == "viewer" {
+      True -> none()
+      False -> labels(b)
+    },
     c.dialog("history", "Histórico do quadro", [
       case b.history {
         [] -> h.p([], [text("As próximas alterações aparecerão aqui.")])
@@ -222,8 +397,46 @@ pub fn board(b: Board) {
           )
       },
       case b.role == "owner" {
-        True -> remove(b, "board.delete", "Excluir quadro")
+        True ->
+          fragment([
+            command(
+              b,
+              "board.archive_settings",
+              [
+                c.choice(
+                  "Arquivar tarefas concluídas após",
+                  "days",
+                  list.map(
+                    [
+                      #("", "Nunca"),
+                      #("7", "7 dias"),
+                      #("15", "15 dias"),
+                      #("30", "30 dias"),
+                      #("60", "60 dias"),
+                      #("90", "90 dias"),
+                    ],
+                    fn(pair) {
+                      let value =
+                        b.archive_days
+                        |> option.map(int.to_string)
+                        |> option.unwrap("")
+                      h.option(
+                        [a.value(pair.0), a.selected(pair.0 == value)],
+                        pair.1,
+                      )
+                    },
+                  ),
+                ),
+              ],
+              "Salvar arquivamento",
+            ),
+            remove(b, "board.delete", "Excluir quadro"),
+          ])
         False -> none()
+      },
+      case b.role == "viewer" {
+        True -> none()
+        False -> c.button("Gerenciar etiquetas", "labels", "secondary")
       },
     ]),
     case b.role == "viewer" {
@@ -257,6 +470,26 @@ pub fn board(b: Board) {
               ],
               "Mover coluna",
             ),
+            case b.role == "owner" {
+              True ->
+                command(
+                  b,
+                  "lane.completion",
+                  [
+                    c.hidden("item", ""),
+                    c.choice(
+                      "As tarefas nesta coluna contam como concluídas?",
+                      "completed",
+                      [
+                        c.option("false", "Não"),
+                        c.option("true", "Sim"),
+                      ],
+                    ),
+                  ],
+                  "Salvar conclusão",
+                )
+              False -> none()
+            },
             remove(b, "lane.delete", "Excluir coluna vazia"),
           ]),
         ])

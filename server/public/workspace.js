@@ -14,6 +14,22 @@ let leaving = false;
 let presence = "";
 let announcement;
 let dragged;
+const lanePages = new WeakMap();
+let archivePages = [""];
+let nextArchive;
+let editingCard;
+let labelBusy = false;
+
+const boardApi = () => "/api/boards/" + board().dataset.id;
+const selectedLabels = () => new URLSearchParams(location.search).get("labels") || "";
+
+function tintLabels(root = document) {
+  for (const chip of $$("[data-label-color]", root)) {
+    if (/^#[0-9a-f]{6}$/.test(chip.dataset.labelColor)) {
+      chip.style.setProperty("--label-color", chip.dataset.labelColor);
+    }
+  }
+}
 
 function announce(message) {
   $("#notice").textContent = message;
@@ -57,7 +73,7 @@ async function refresh(force = false) {
   refreshing = true;
   refreshAgain = false;
   try {
-    const response = await fetch(location.pathname, { headers: { Accept: "text/html" }, cache: "no-store" });
+    const response = await fetch(location.pathname + location.search, { headers: { Accept: "text/html" }, cache: "no-store" });
     if ([401, 403, 404].includes(response.status)) { location.replace("/"); return; }
     if (!response.ok) throw new Error();
     const doc = new DOMParser().parseFromString(await response.text(), "text/html");
@@ -69,10 +85,13 @@ async function refresh(force = false) {
     const oldLanes = new Map($$(".lane", lanes).map(lane => [lane.dataset.lane, lane]));
     for (const incoming of $$(".lane", next)) {
       const previous = oldLanes.get(incoming.dataset.lane);
-      if (previous?.isEqualNode(incoming)) incoming.replaceWith(previous);
+      if (previous && !lanePages.has(previous) && $(".cards", previous).isEqualNode($(".cards", incoming))) {
+        $(".cards", incoming).replaceWith($(".cards", previous));
+      }
     }
     const offset = lanes.scrollLeft;
     board().replaceWith(next);
+    tintLabels(next);
     if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
     $(".lanes", board()).scrollLeft = offset;
     $("#sidebar nav").replaceWith($("#sidebar nav", doc));
@@ -119,6 +138,142 @@ function setField(form, name, value) {
   if (field) field.value = value;
 }
 
+function element(tag, className, content) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (content) node.textContent = content;
+  return node;
+}
+
+const priorityNames = {low:"Baixa",medium:"Média",high:"Alta"};
+
+function appendLabels(parent, ids) {
+  const catalog = new Map($$("#label-filter input[name=filter-label]").map(input => [input.value,input.parentElement]));
+  const chips = element("span", "card-labels");
+  for (const id of ids) {
+    const row = catalog.get(id);
+    if (!row) continue;
+    const chip = $(".label-chip", row).cloneNode(true);
+    chip.title = $("small", row).textContent;
+    chips.append(chip);
+  }
+  if (chips.childElementCount) parent.append(chips);
+}
+
+function cardElement(task) {
+  const card = element("button","card");
+  card.type = "button";
+  card.id = "card-" + task.id;
+  card.draggable = board().dataset.role !== "viewer";
+  Object.assign(card.dataset, {card:task.id, priority:task.priority, assignee:task.assignee,
+    position:task.position, labels:task.labels.join(",")});
+  card.append(element("strong","card-title",task.title));
+  if (task.description) card.append(element("span","card-summary",task.description));
+  const meta = element("span","card-meta");
+  const priority = element("span","priority " + task.priority);
+  const dot = element("i");
+  dot.setAttribute("aria-hidden","true");
+  priority.append(dot, priorityNames[task.priority]);
+  meta.append(priority);
+  const assignee = Array.from($("#task select[name=assignee]").options).find(option => option.value === task.assignee);
+  if (assignee && task.assignee) meta.append(element("span","person",assignee.textContent));
+  card.append(meta);
+  appendLabels(card,task.labels);
+  return card;
+}
+
+async function readPage(path, query) {
+  const reply = await fetch(boardApi() + path + "?" + query, {cache:"no-store"});
+  if ([401,403,404].includes(reply.status)) { location.replace("/"); return null; }
+  if (!reply.ok) throw new Error("Não foi possível carregar as tarefas.");
+  return reply.json();
+}
+
+async function turnLanePage(button) {
+  const lane = button.closest(".lane");
+  const pages = lanePages.get(lane) || [-1];
+  const forward = button.hasAttribute("data-page-next");
+  const cursor = forward ? lane.dataset.next : pages.at(-2);
+  $(".lane-pages",lane).inert = true;
+  try {
+    const page = await readPage("/lanes/" + encodeURIComponent(lane.dataset.lane),
+      new URLSearchParams({after:cursor, labels:selectedLabels()}));
+    if (!page || !lane.isConnected) return;
+    if (page.version !== revision()) {
+      desiredVersion = Math.max(desiredVersion,page.version);
+      await refresh(true);
+      return;
+    }
+    if (forward) pages.push(cursor); else pages.pop();
+    lanePages.set(lane,pages);
+    const cards = $(".cards",lane);
+    cards.replaceChildren(...page.tasks.map(cardElement));
+    tintLabels(cards);
+    lane.dataset.next = page.next ?? "";
+    $("[data-page-next]",lane).hidden = page.next === null;
+    $("[data-page-back]",lane).hidden = pages.length === 1;
+    $(".card",cards)?.focus();
+  } catch (error) { announce(error.message); }
+  finally { $(".lane-pages",lane).inert = false; }
+}
+
+async function showArchive(pages = [""]) {
+  const dialog = $("#archive");
+  const output = $("#archive-status");
+  const query = new URLSearchParams(new FormData($("#archive-search")));
+  query.set("after",pages.at(-1));
+  query.set("labels",query.getAll("archive-label").join(","));
+  query.delete("archive-label");
+  if (dialog.getAttribute("aria-busy") === "true") return;
+  dialog.setAttribute("aria-busy","true");
+  output.textContent = "Carregando…";
+  try {
+    const page = await readPage("/archive",query);
+    if (!page || !dialog.open) return;
+    archivePages = pages;
+    nextArchive = page.next;
+    const rows = page.tasks.map(task => {
+      const row = element("li");
+      row.append(element("strong","",task.title));
+      const day = new Date(task.archived).toLocaleDateString("pt-BR");
+      row.append(element("small","muted",day + " · " + priorityNames[task.priority]));
+      if (task.description) row.append(element("p","card-summary",task.description));
+      appendLabels(row,task.labels);
+      if (board().dataset.role !== "viewer") {
+        const restore = element("button","quiet","Restaurar");
+        restore.type = "button";
+        restore.dataset.restore = task.id;
+        restore.setAttribute("aria-label","Restaurar " + task.title);
+        restore.dataset.version = page.version;
+        row.append(restore);
+      }
+      return row;
+    });
+    $("#archive-list").replaceChildren(...rows);
+    tintLabels(dialog);
+    $("[data-archive-next]").hidden = nextArchive === null;
+    $("[data-archive-back]").hidden = pages.length === 1;
+    output.textContent = rows.length ? "" : "Nenhuma tarefa arquivada encontrada.";
+  } catch (error) { output.textContent = error.message; }
+  finally { dialog.removeAttribute("aria-busy"); }
+}
+
+async function restoreTask(button) {
+  button.disabled = true;
+  try {
+    const key = button.dataset.retryKey ||= crypto.randomUUID();
+    const result = await post(boardApi(), new URLSearchParams({action:"task.restore",
+      item:button.dataset.restore,version:button.dataset.version,key}));
+    desiredVersion = Math.max(desiredVersion,result.version);
+    await showArchive();
+    $("#archive-search input").focus();
+    announce("Tarefa restaurada.");
+  } catch (error) {
+    $("#archive-status").textContent = error.message;
+    if (error.status === 409) await showArchive();
+  } finally { button.disabled = false; }
+}
+
 function openDialog(id, trigger) {
   const dialog = document.getElementById(id);
   if (!dialog) return;
@@ -128,9 +283,11 @@ function openDialog(id, trigger) {
     form.reset();
     delete form.dataset.retryKey;
     form.dataset.version = String(revision());
-    $(".form-error", form).textContent = "";
+    const error = $(".form-error", form);
+    if (error) error.textContent = "";
   }
   if (id === "task") {
+    editingCard = card;
     const edit = $("form", dialog);
     const readOnly = board().dataset.role === "viewer";
     setField(edit, "action", card ? "task.edit" : "task.create");
@@ -142,10 +299,20 @@ function openDialog(id, trigger) {
     $("h2",dialog).textContent = card ? (readOnly ? "Detalhes da tarefa" : "Editar tarefa") : "Criar tarefa";
     const extras = $(".existing-task",dialog);
     if (extras) extras.hidden = !card;
+    const labels = $(".task-labels",dialog);
+    labels.hidden = !card || !$(".label-row",labels);
+    labels.open = false;
+    const current = (card?.dataset.labels || "").split(",");
+    $(".form-error",labels).textContent = "";
+    for (const input of $$("input[name=task-label]",labels)) {
+      input.checked = current.includes(input.value);
+      input.disabled = readOnly;
+      delete input.dataset.retryKey;
+    }
     for (const control of edit.elements) control.disabled = readOnly;
     $("button[type=submit]",edit).hidden = readOnly;
     if (card) {
-      const index = $$(".card",lane).indexOf(card);
+      const index = Number(card.dataset.position);
       for (const form of $$("form",dialog)) {
         setField(form,"item",card.dataset.card);
         setField(form,"lane",lane.dataset.lane);
@@ -158,10 +325,21 @@ function openDialog(id, trigger) {
       setField(form,"item",lane.dataset.lane);
       setField(form,"title",$("h2",lane).textContent);
       setField(form,"place",String($$(".lane").indexOf(lane)+1));
+      setField(form,"completed",lane.dataset.completes);
     }
   }
+  if (id === "label-filter") {
+    const selected = selectedLabels().split(",");
+    for (const input of $$("input[name=filter-label]",dialog)) input.checked = selected.includes(input.value);
+  }
+  for (const input of $$("[data-label-search]",dialog)) {
+    input.value = "";
+    for (const row of $$("[data-label-row]",dialog)) row.hidden = false;
+  }
+  if (activeDialog() && activeDialog() !== dialog) activeDialog().close();
   dialog.showModal();
   ($("input:not([type=hidden]):not(:disabled)",dialog) || $("button",dialog))?.focus();
+  if (id === "archive") showArchive();
 }
 
 document.addEventListener("click", event => {
@@ -175,10 +353,63 @@ document.addEventListener("click", event => {
     button.setAttribute("aria-expanded", String($("#sidebar").classList.toggle("open")));
   } else if (button.hasAttribute("data-close")) {
     button.closest("dialog").close();
+  } else if (button.matches("[data-page-next],[data-page-back]")) {
+    turnLanePage(button);
+  } else if (button.hasAttribute("data-archive-next")) {
+    showArchive([...archivePages,nextArchive]);
+  } else if (button.hasAttribute("data-archive-back")) {
+    showArchive(archivePages.slice(0,-1));
+  } else if (button.dataset.restore) {
+    restoreTask(button);
+  } else if (button.hasAttribute("data-clear-labels")) {
+    location.assign(location.pathname);
   } else if (button.dataset.open) {
     openDialog(button.dataset.open, button);
   } else if (button.dataset.card) {
     openDialog("task", button);
+  }
+});
+
+document.addEventListener("input", event => {
+  if (!event.target.hasAttribute("data-label-search")) return;
+  const area = event.target.closest("details,dialog");
+  const term = event.target.value.trim().toLocaleLowerCase();
+  for (const row of $$("[data-label-row]",area)) {
+    row.hidden = !($("summary",row) || row).textContent.toLocaleLowerCase().includes(term);
+  }
+});
+
+document.addEventListener("change", async event => {
+  const input = event.target;
+  if (!input.matches("input[name=task-label]") || !editingCard || labelBusy) return;
+  const dialog = $("#task");
+  const labels = $(".task-labels",dialog);
+  const action = input.checked ? "task.label_add" : "task.label_remove";
+  const version = $("form",dialog).dataset.version;
+  const item = editingCard.dataset.card;
+  const signature = version + action;
+  if (input.dataset.signature !== signature) delete input.dataset.retryKey;
+  input.dataset.signature = signature;
+  const key = input.dataset.retryKey ||= crypto.randomUUID();
+  const output = $(".form-error",labels);
+  output.textContent = "";
+  labelBusy = true;
+  labels.inert = true;
+  try {
+    const result = await post(boardApi(),new URLSearchParams({action,item,label:input.value,version,key}));
+    delete input.dataset.retryKey;
+    desiredVersion = Math.max(desiredVersion,result.version);
+    for (const form of $$("form",dialog)) form.dataset.version = result.version;
+    editingCard.dataset.labels = $$("input[name=task-label]:checked",labels).map(el=>el.value).join(",");
+    refresh();
+  } catch (error) {
+    input.checked = !input.checked;
+    output.textContent = error.message;
+    if (error.status === 409) refreshAgain = true;
+  } finally {
+    labels.inert = false;
+    labelBusy = false;
+    if (dialog.open) input.focus();
   }
 });
 document.addEventListener("close", () => { if (refreshAgain || desiredVersion > revision()) refresh(true); }, true);
@@ -192,13 +423,21 @@ document.addEventListener("keydown", event => {
 document.addEventListener("submit", async event => {
   const form = event.target;
   event.preventDefault();
+  if (form.id === "archive-search") { showArchive(); return; }
+  if (form.id === "label-filter-form") {
+    const labels = new FormData(form).getAll("filter-label");
+    const query = labels.length ? "?" + new URLSearchParams({labels:labels.join(",")}) : "";
+    location.assign(location.pathname + query);
+    return;
+  }
   const submit = $("button[type=submit]",form);
   if (submit.disabled) return;
   const data = new URLSearchParams(new FormData(form));
   const action = data.get("action") || "";
   if (action.endsWith(".delete") || action === "member.remove") {
     const messages = {"board.delete":"Excluir o quadro com todas as tarefas e o histórico?",
-      "lane.delete":"Excluir esta coluna vazia?", "task.delete":"Excluir esta tarefa?", "member.remove":"Remover o acesso deste participante?"};
+      "lane.delete":"Excluir esta coluna vazia?", "task.delete":"Excluir esta tarefa?", "member.remove":"Remover o acesso deste participante?",
+      "label.delete":"Excluir a etiqueta de todas as tarefas deste quadro?"};
     if (!window.confirm(messages[action])) return;
   }
   if (data.has("place")) {
@@ -247,7 +486,7 @@ document.addEventListener("submit", async event => {
 
 document.addEventListener("dragstart", event => {
   const card = event.target.closest('.card[draggable="true"]');
-  if (!card) return;
+  if (!card || selectedLabels()) { if (card) event.preventDefault(); return; }
   dragged = {card, version:revision(), key:crypto.randomUUID()};
   event.dataTransfer.effectAllowed = "move";
   event.dataTransfer.setData("text/plain", card.dataset.card);
@@ -270,11 +509,15 @@ document.addEventListener("drop", async event => {
   event.preventDefault();
   const {card,version,key} = dragged;
   const before = event.target.closest(".card");
-  const remaining = $$(".card",lane).filter(other => other !== card);
+  const source = card.closest(".lane");
   clearDrop();
   dragged = null;
   if (card === before) return;
-  const position = before ? remaining.indexOf(before) : remaining.length;
+  const same = source === lane;
+  const previousPosition = Number(card.dataset.position);
+  const position = before
+    ? Number(before.dataset.position) - (same && previousPosition < Number(before.dataset.position) ? 1 : 0)
+    : Number(lane.dataset.total) - (same ? 1 : 0);
   const data = new URLSearchParams({ action:"task.move", key, version, item:card.dataset.card, lane:lane.dataset.lane, position });
   try {
     const result = await post("/api/boards/"+board().dataset.id,data);
@@ -285,4 +528,5 @@ document.addEventListener("drop", async event => {
 document.addEventListener("dragend", () => { dragged = null; clearDrop(); refresh(); });
 window.addEventListener("pagehide", () => { leaving = true; clearTimeout(reconnectTimer); socket?.close(); });
 window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+tintLabels();
 connect();
