@@ -24,6 +24,9 @@ jobs:
       DATABASE_URL: postgres://kanbeam:disposable-ci-password@127.0.0.1:5432/kanbeam
       APP_ORIGIN: http://127.0.0.1:8000
       GITHUB_WEBHOOK_SECRET: kanbeam-disposable-ci-webhook
+      GITHUB_APP_ID: '1'
+      GITHUB_APP_KEY_FILE: /nonexistent/kanbeam-ci-key.pem
+      KANBEAM_TEST_WORKER: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: erlef/setup-beam@v1

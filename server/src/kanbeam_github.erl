@@ -288,7 +288,9 @@ find_created(Body, Marker) ->
 
 push_changes(Context, Live) ->
     try
-        #{<<"desired">> := Desired, <<"baseline">> := Baseline, <<"labels">> := LocalLabels} = json:decode(Context),
+        #{<<"desired">> := DesiredRaw, <<"baseline">> := BaselineRaw, <<"labels">> := LocalLabels} = json:decode(Context),
+        Desired = sort_labels(DesiredRaw),
+        Baseline = sort_labels(BaselineRaw),
         Remote = json:decode(Live),
         RemoteLabels = lists:sort([maps:get(<<"name">>, L) || L <- maps:get(<<"labels">>, Remote)]),
         Current = maps:with(maps:keys(Desired),Remote#{<<"labels">> => RemoteLabels}),
@@ -307,6 +309,9 @@ push_changes(Context, Live) ->
         end
     catch _:_ -> {error, nil}
     end.
+
+sort_labels(#{<<"labels">> := Names} = Fields) -> Fields#{<<"labels">> => lists:sort(Names)};
+sort_labels(Fields) -> Fields.
 
 create_payload(Context, Marker) ->
     #{<<"title">> := Title, <<"body">> := Body} = json:decode(Context),

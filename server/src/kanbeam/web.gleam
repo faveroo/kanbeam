@@ -10,6 +10,7 @@ import gleam/string
 import kanbeam/auth
 import kanbeam/boards
 import kanbeam/github_webhook
+import kanbeam/github_worker
 import kanbeam/storage
 import kanbeam/ui/account
 import kanbeam/ui/snapshot
@@ -236,7 +237,7 @@ fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
     http.Get, ["health"] -> {
       use _ <- output(storage.one(
         db,
-        "select name from schema_migrations where name='009_github_queue.sql'",
+        "select name from schema_migrations where name='011_github_outbox.sql'",
         [],
         decode.at([0], decode.string),
       ))
@@ -261,6 +262,22 @@ fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
       use user <- output(auth.current(db, cookie(req)))
       output(
         boards.archive_page(db, user.id, id, wisp.get_query(req)),
+        wisp.json_response(_, 200),
+      )
+    }
+    http.Get, ["api", "boards", id, "github"] -> {
+      use user <- output(auth.current(db, cookie(req)))
+      output(
+        storage.scalar(
+          db,
+          "select (github_board_settings($1,$2)::jsonb || jsonb_build_object('configured',$3::boolean))::text where exists (
+            select from members where account_id=$1 and board_id=$2 and role='owner')",
+          [
+            pog.text(user.id),
+            pog.text(id),
+            pog.bool(github_worker.configured()),
+          ],
+        ),
         wisp.json_response(_, 200),
       )
     }

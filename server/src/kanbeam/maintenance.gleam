@@ -20,6 +20,13 @@ pub fn start(db: pog.Connection) {
   |> actor.on_message(fn(subject, work) {
     let interval = case work {
       CleanSessions -> {
+        let _ =
+          storage.rows(
+            db,
+            "select github_clean_queue()::text",
+            [],
+            decode.success(Nil),
+          )
         let cleaned =
           storage.rows(
             db,
