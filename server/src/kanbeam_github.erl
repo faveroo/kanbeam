@@ -118,25 +118,34 @@ token(Installation, Repository) ->
     Key = {Installation, Repository},
     Cache = token_cache(),
     Now = erlang:system_time(second),
-    case maps:get(Key, Cache, undefined) of
-        {Token, Expiry} when Expiry > Now -> {ok, Token};
+    case ets:lookup(Cache, Key) of
+        [{Key, Token, Expiry}] when Expiry > Now -> {ok, Token};
         _ ->
             case installation_token(Installation, Repository) of
                 {ok, Token} ->
-                    %% Bound process dictionary growth, including removed integrations.
-                    Available = maps:filter(fun(_, {_, Expires}) -> Expires > Now end, Cache),
-                    Bounded = case map_size(Available) >= 128 of true -> #{}; false -> Available end,
-                    put(github_tokens, Bounded#{Key => {Token, Now + 3300}}),
+                    ets:select_delete(Cache, [{{'_', '_', '$1'}, [{'=<', '$1', Now}], [true]}]),
+                    case ets:info(Cache, size) >= 128 of
+                        true -> ets:delete_all_objects(Cache);
+                        false -> ok
+                    end,
+                    ets:insert(Cache, {Key, Token, Now + 3300}),
                     {ok, Token};
                 Error -> Error
             end
     end.
 
 token_cache() ->
-    case get(github_tokens) of undefined -> #{}; Cache -> Cache end.
+    %% Crash reports can include the process dictionary. Keep only the table identifier there.
+    case get(github_token_table) of
+        undefined ->
+            Cache = ets:new(github_token_cache, [set, private]),
+            put(github_token_table, Cache),
+            Cache;
+        Cache -> Cache
+    end.
 
 forget_token(Installation, Repository) ->
-    put(github_tokens, maps:remove({Installation, Repository}, token_cache())).
+    ets:delete(token_cache(), {Installation, Repository}).
 
 installation_token(Installation, Repository) ->
     case app_jwt() of
