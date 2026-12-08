@@ -29,6 +29,8 @@ Em novos quadros, **Concluído** registra a data de conclusão ao receber uma ta
 
 ## GitHub Issues
 
+O [guia para retomar a integração](GITHUB_INTEGRATION.md) detalha a configuração do App e o roteiro de validação de ponta a ponta.
+
 O GitHub App pode sincronizar quadros com **repositórios públicos**. A implantação concede acesso a contas específicas do Kanbeam, e o proprietário escolhe os repositórios do quadro. As issues públicas importadas ficam visíveis a todos os participantes autorizados no quadro. Editores do quadro podem provocar alterações externas ao editar tarefas vinculadas quando esses campos estiverem habilitados. A criação explícita de issues, a importação e a administração da integração exigem o proprietário.
 
 ### Configurar o App
