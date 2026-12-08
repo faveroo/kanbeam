@@ -1,4 +1,6 @@
 """HTTP and WebSocket integration tests against a running disposable instance."""
+import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -34,6 +36,18 @@ class Service(unittest.TestCase):
 
     def command(self, action, version, **args):
         return self.post("boards/" + self.id, key=uuid4().hex, action=action, version=version, **args)
+
+    @unittest.skipUnless(os.getenv("GITHUB_WEBHOOK_SECRET"), "requires the disposable webhook secret")
+    def test_github_rejects_invalid_signature_and_changed_body(self):
+        body = b'{"installation":{"id":101},"repository":{"id":202},"action":"opened","issue":{"id":22,"number":45}}'
+        signature = "sha256=" + hmac.new(os.environ["GITHUB_WEBHOOK_SECRET"].encode(), body, hashlib.sha256).hexdigest()
+        headers = {"Content-Type":"application/json","X-GitHub-Event":"issues",
+                   "X-GitHub-Delivery":str(uuid4()),"X-Hub-Signature-256":signature}
+        endpoint = self.base + "/webhooks/github"
+        self.assertEqual(requests.post(endpoint,data=body+b" ",headers=headers,timeout=10).status_code, 401)
+        self.assertEqual(requests.post(endpoint,data=body,headers=headers,timeout=10).status_code, 202)
+        headers["X-Hub-Signature-256"] = "sha256=" + "0"*64
+        self.assertEqual(requests.post(endpoint,data=body,headers=headers,timeout=10).status_code, 401)
 
     def test_simultaneous_writes_and_reconnect(self):
         with self.socket() as ws:

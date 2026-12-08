@@ -9,6 +9,7 @@ import gleam/result
 import gleam/string
 import kanbeam/auth
 import kanbeam/boards
+import kanbeam/github_webhook
 import kanbeam/storage
 import kanbeam/ui/account
 import kanbeam/ui/snapshot
@@ -235,12 +236,13 @@ fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
     http.Get, ["health"] -> {
       use _ <- output(storage.one(
         db,
-        "select name from schema_migrations where name='007_task_pages.sql'",
+        "select name from schema_migrations where name='009_github_queue.sql'",
         [],
         decode.at([0], decode.string),
       ))
       value("status", "ok")
     }
+    http.Post, ["webhooks", "github"] -> github_webhook.receive(req, db)
     http.Get, ["api", "boards", id] -> {
       use user <- output(auth.current(db, cookie(req)))
       output(
