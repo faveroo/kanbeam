@@ -27,6 +27,8 @@ jobs:
       GITHUB_APP_ID: '1'
       GITHUB_APP_KEY_FILE: /nonexistent/kanbeam-ci-key.pem
       KANBEAM_TEST_WORKER: '1'
+      GITHUB_CREDENTIALS_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      KANBEAM_TEST_PERSONAL_GITHUB: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: erlef/setup-beam@v1

@@ -9,6 +9,7 @@ import gleam/result
 import gleam/string
 import kanbeam/auth
 import kanbeam/boards
+import kanbeam/github_account
 import kanbeam/github_webhook
 import kanbeam/github_worker
 import kanbeam/storage
@@ -163,6 +164,10 @@ fn api_post(
           )
           value("next", "/")
         }
+        ["api", "profile", "github"] -> {
+          use _ <- output(auth.allow(db, "github-setup:" <> user.id, 20))
+          github_account.change(db, user.id, fields)
+        }
         ["api", "boards"] -> {
           use id <- output(boards.create(db, user.id, f("key"), f("title")))
           value("next", "/b/" <> id)
@@ -237,13 +242,22 @@ fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
     http.Get, ["health"] -> {
       use _ <- output(storage.one(
         db,
-        "select name from schema_migrations where name='011_github_outbox.sql'",
+        "select name from schema_migrations where name='013_scope_github_deliveries.sql'",
         [],
         decode.at([0], decode.string),
       ))
       value("status", "ok")
     }
     http.Post, ["webhooks", "github"] -> github_webhook.receive(req, db)
+    http.Post, ["webhooks", "github", account] ->
+      github_webhook.receive_personal(req, db, account)
+    http.Get, ["api", "profile", "github"] -> {
+      use user <- output(auth.current(db, cookie(req)))
+      output(github_account.settings(db, user.id, origin), wisp.json_response(
+        _,
+        200,
+      ))
+    }
     http.Get, ["api", "boards", id] -> {
       use user <- output(auth.current(db, cookie(req)))
       output(

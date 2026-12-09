@@ -33,6 +33,9 @@ def main():
                 parser.error("expected GitHub owner/repository")
             db.execute("INSERT INTO github_installations VALUES (%s) ON CONFLICT DO NOTHING",
                        (args.installation,))
+            if db.execute("SELECT 1 FROM github_installations WHERE id=%s AND account_id IS NOT NULL",
+                          (args.installation,)).fetchone():
+                parser.error("manage personal installations in Meu GitHub")
             db.execute("INSERT INTO github_repositories VALUES (%s,%s,%s) "
                        "ON CONFLICT (installation_id,repository_id) DO UPDATE SET display_name=excluded.display_name",
                        (args.installation,args.repository,args.full_name))
@@ -40,7 +43,8 @@ def main():
                        (args.installation,args.repository,account_id))
         elif args.action == "revoke":
             db.execute("DELETE FROM github_repository_grants "
-                       "WHERE installation_id=%s AND repository_id=%s AND account_id=%s",
+                       "WHERE installation_id=%s AND repository_id=%s AND account_id=%s "
+                       "AND EXISTS (SELECT FROM github_installations i WHERE i.id=installation_id AND i.account_id IS NULL)",
                        (args.installation,args.repository,account_id))
         elif args.action == "map-identity":
             db.execute("INSERT INTO github_identities VALUES (%s,%s) "

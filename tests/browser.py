@@ -76,7 +76,23 @@ def feature_flows(page):
     page.get_by_role("button",name="Integrações",exact=True).click()
     expect(page.locator("#github-settings-status")).to_have_text(re.compile(r"GitHub App|repositórios públicos"))
     capture(page,"integrations")
+    page.locator("#github-settings").get_by_role("button", name="Meu GitHub").click()
+    personal = page.locator("#github-account")
+    expect(personal).to_be_visible()
+    if os.getenv("KANBEAM_TEST_PERSONAL_GITHUB"):
+        expect(personal.get_by_label("URL do webhook")).to_have_value(re.compile(r"/webhooks/github/[a-f0-9-]+$"))
+        personal.get_by_label("App ID", exact=True).fill("123")
+        personal.get_by_label("Installation ID").fill("456")
+        personal.get_by_label("Chave privada do App").set_input_files({
+            "name": "fixture.pem", "mimeType": "application/x-pem-file", "buffer": b"invalid PEM",
+        })
+        personal.get_by_label("Secret do webhook").fill("a" * 32)
+        personal.get_by_label("Repositório (dono/nome)").fill("example/public")
+        personal.get_by_role("button", name="Verificar e salvar").click()
+        expect(personal.get_by_role("alert")).to_contain_text("Confira os dados do App")
+        capture(page, "personal-github")
     page.keyboard.press("Escape")
+    expect(personal.locator("input[name=secret]")).to_have_count(0)
 
 
 def run():

@@ -36,7 +36,12 @@ pub fn account(user: auth.User) {
         ],
         "Salvar nome",
       ),
+      c.button("Meu GitHub", "github-account", "secondary"),
       c.form("/api/logout", [], "Sair da conta"),
+    ]),
+    c.dialog("github-account", "Meu GitHub", [
+      h.p([a.id("github-account-status"), c.attr("role", "status")], []),
+      h.div([a.id("github-account-content")], []),
     ]),
   ])
 }
@@ -386,6 +391,7 @@ pub fn board(b: Board) {
             ],
             [],
           ),
+          c.button("Meu GitHub", "github-account", "secondary"),
           h.div([a.id("github-settings-content")], []),
         ])
       False -> none()

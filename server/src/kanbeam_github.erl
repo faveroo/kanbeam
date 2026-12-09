@@ -1,6 +1,7 @@
 -module(kanbeam_github).
--export([signature/3, webhook/2, repository/2, api/6, issue/1, issue_page/1,
-         push_changes/2, create_payload/2, issue_number/1, find_created/2, label_page/1]).
+-export([signature/3, webhook/2, repository/3, api/7, issue/1, issue_page/1,
+         push_changes/2, create_payload/2, issue_number/1, find_created/2, label_page/1,
+         personal_enabled/0, set_up/5, authorize/3, personal_signature/4]).
 
 signature(Secret, Body, Submitted) ->
     Expected = <<"sha256=", (binary:encode_hex(crypto:mac(hmac, sha256, Secret, Body), lowercase))/binary>>,
@@ -47,14 +48,14 @@ delivery(Kind, Installation, Repository, Number, Issue, Extra)
     {ok, {Kind, Installation, Repository, Number, Issue, json_text(Extra)}};
 delivery(_, _, _, _, _, _) -> {error, nil}.
 
-repository(Installation, Repository) ->
-    case token(Installation, Repository) of
+repository(Installation, Repository, Credential) ->
+    case token(Installation, Repository, Credential) of
         {ok, Token} ->
             Path = <<"/repositories/", (integer_to_binary(Repository))/binary>>,
             case request(get, Path, Token, <<>>) of
                 {ok, {Body, _}} -> validate_repository(Body, Repository);
                 {error, {Code, _}} = Error when Code =:= 401; Code =:= 404 ->
-                    forget_token(Installation, Repository),
+                    forget_token(Installation, Repository, Credential),
                     Error;
                 Error -> Error
             end;
@@ -73,14 +74,14 @@ validate_repository(Body, Repository) ->
     catch _:_ -> {error, {502, 0}}
     end.
 
-api(Method, Installation, Repository, Name, Endpoint, Body) ->
+api(Method, Installation, Repository, Credential, Name, Endpoint, Body) ->
     case valid_name(Name) of
         false -> {error, {422, 0}};
         true ->
             %% Read issue data through a public-only request. A repository can become
             %% private after the installation preflight and before the content request.
-            Credential = case Method of <<"GET">> -> {ok, <<>>}; _ -> token(Installation, Repository) end,
-            case Credential of
+            Auth = case Method of <<"GET">> -> {ok, <<>>}; _ -> token(Installation, Repository, Credential) end,
+            case Auth of
                 {ok, Token} ->
                     Path = case Method of
                         <<"GET">> -> <<"/repositories/", (integer_to_binary(Repository))/binary, Endpoint/binary>>;
@@ -89,7 +90,7 @@ api(Method, Installation, Repository, Name, Endpoint, Body) ->
                     pause_mutations(Method),
                     case request(method(Method), Path, Token, Body) of
                         {error, {401, _}} = Error ->
-                            forget_token(Installation, Repository),
+                            forget_token(Installation, Repository, Credential),
                             Error;
                         Result -> Result
                     end;
@@ -114,14 +115,14 @@ method(<<"GET">>) -> get;
 method(<<"PATCH">>) -> patch;
 method(<<"POST">>) -> post.
 
-token(Installation, Repository) ->
-    Key = {Installation, Repository},
+token(Installation, Repository, Credential) ->
+    Key = token_key(Installation, Repository, Credential),
     Cache = token_cache(),
     Now = erlang:system_time(second),
     case ets:lookup(Cache, Key) of
         [{Key, Token, Expiry}] when Expiry > Now -> {ok, Token};
         _ ->
-            case installation_token(Installation, Repository) of
+            case installation_token(Installation, Repository, Credential) of
                 {ok, Token} ->
                     ets:select_delete(Cache, [{{'_', '_', '$1'}, [{'=<', '$1', Now}], [true]}]),
                     case ets:info(Cache, size) >= 128 of
@@ -144,11 +145,14 @@ token_cache() ->
         Cache -> Cache
     end.
 
-forget_token(Installation, Repository) ->
-    ets:delete(token_cache(), {Installation, Repository}).
+token_key(Installation, Repository, Credential) ->
+    {Installation, Repository, crypto:hash(sha256, Credential)}.
 
-installation_token(Installation, Repository) ->
-    case app_jwt() of
+forget_token(Installation, Repository, Credential) ->
+    ets:delete(token_cache(), token_key(Installation, Repository, Credential)).
+
+installation_token(Installation, Repository, Credential) ->
+    case app_jwt(Installation, Credential) of
         {ok, JWT} ->
             Path = <<"/app/installations/", (integer_to_binary(Installation))/binary, "/access_tokens">>,
             Body = json_text(#{<<"repository_ids">> => [Repository],
@@ -156,7 +160,10 @@ installation_token(Installation, Repository) ->
             case request(post, Path, JWT, Body) of
                 {ok, {Reply, _}} ->
                     try json:decode(Reply) of
-                        #{<<"token">> := Token} when is_binary(Token) -> {ok, Token};
+                        #{<<"token">> := Token, <<"permissions">> := #{<<"issues">> := <<"write">>}}
+                            when is_binary(Token) -> {ok, Token};
+                        #{<<"token">> := Token} when is_binary(Token), Credential =:= <<>> -> {ok, Token};
+                        #{<<"token">> := _} -> {error, {422, 0}};
                         _ -> {error, {502, 0}}
                     catch _:_ -> {error, {502, 0}} end;
                 Error -> Error
@@ -164,13 +171,94 @@ installation_token(Installation, Repository) ->
         Error -> Error
     end.
 
-app_jwt() ->
+personal_enabled() ->
+    encryption_key() =/= error.
+
+encryption_key() ->
+    try binary:decode_hex(list_to_binary(os:getenv("GITHUB_CREDENTIALS_KEY"))) of
+        <<Key:32/binary>> -> {ok, Key};
+        _ -> error
+    catch _:_ -> error
+    end.
+
+set_up(App, Installation, Pem, Secret, Name) ->
+    case encryption_key() of
+        error -> {error, {503, 0}};
+        {ok, Key} ->
+            try
+                match = re:run(App, <<"\\A[1-9][0-9]{0,18}\\z">>, [{capture, none}]),
+                true = Installation > 0 andalso Installation =< 9223372036854775807,
+                true = byte_size(Pem) =< 16384,
+                true = byte_size(Secret) >= 32 andalso byte_size(Secret) =< 256,
+                _ = private_key(Pem),
+                Nonce = crypto:strong_rand_bytes(12),
+                Plain = json_text(#{app => App, pem => Pem, secret => Secret}),
+                {Encrypted, Tag} = crypto:crypto_one_time_aead(aes_256_gcm, Key, Nonce, Plain,
+                    associated_data(Installation), 16, true),
+                Credential = base64:encode(<<Nonce/binary, Tag/binary, Encrypted/binary>>),
+                case authorize(Installation, Credential, Name) of
+                    {ok, {Id, Canonical}} -> {ok, {Id, Canonical, Credential}};
+                    Error -> Error
+                end
+            catch _:_ -> {error, {422, 0}}
+            end
+    end.
+
+authorize(Installation, Credential, Name) ->
+    case byte_size(Name) =< 201 andalso valid_name(Name) of
+        false -> {error, {422, 0}};
+        true ->
+            case request(get, <<"/repos/", Name/binary>>, <<>>, <<>>) of
+                {ok, {Body, _}} -> authorize_repository(Body, Installation, Credential);
+                Error -> Error
+            end
+    end.
+
+authorize_repository(Body, Installation, Credential) ->
+    try json:decode(Body) of
+        #{<<"id">> := Id, <<"visibility">> := <<"public">>, <<"private">> := false,
+          <<"has_issues">> := true} when is_integer(Id), Id > 0 ->
+            case repository(Installation, Id, Credential) of
+                {ok, Canonical} -> {ok, {Id, Canonical}};
+                Error -> Error
+            end;
+        _ -> {error, {451, 0}}
+    catch _:_ -> {error, {502, 0}}
+    end.
+
+associated_data(Installation) -> <<"kanbeam-github-v1:", (integer_to_binary(Installation))/binary>>.
+
+open_credential(Installation, Credential) ->
+    {ok, Key} = encryption_key(),
+    <<Nonce:12/binary, Tag:16/binary, Encrypted/binary>> = base64:decode(Credential),
+    json:decode(crypto:crypto_one_time_aead(aes_256_gcm, Key, Nonce, Encrypted,
+        associated_data(Installation), Tag, false)).
+
+personal_signature(Installation, Credential, Raw, Submitted) ->
+    try open_credential(Installation, Credential) of
+        #{<<"secret">> := Secret} -> {ok, signature(Secret, Raw, Submitted)}
+    catch _:_ -> {error, nil}
+    end.
+
+private_key(Pem) ->
+    [Entry] = public_key:pem_decode(Pem),
+    Key = public_key:pem_entry_decode(Entry),
+    'RSAPrivateKey' = element(1, Key),
+    Key.
+
+app_credentials(_, <<>>) ->
+    App = list_to_binary(os:getenv("GITHUB_APP_ID")),
+    {ok, Pem} = file:read_file(os:getenv("GITHUB_APP_KEY_FILE")),
+    {App, Pem};
+app_credentials(Installation, Credential) ->
+    #{<<"app">> := App, <<"pem">> := Pem} = open_credential(Installation, Credential),
+    {App, Pem}.
+
+app_jwt(Installation, Credential) ->
     try
-        App = list_to_binary(os:getenv("GITHUB_APP_ID")),
+        {App, Pem} = app_credentials(Installation, Credential),
         match = re:run(App, <<"\\A[0-9]+\\z">>, [{capture, none}]),
-        {ok, Pem} = file:read_file(os:getenv("GITHUB_APP_KEY_FILE")),
-        [Entry] = public_key:pem_decode(Pem),
-        Key = public_key:pem_entry_decode(Entry),
+        Key = private_key(Pem),
         Now = erlang:system_time(second),
         Claims = json_text(#{<<"iss">> => App, <<"iat">> => Now - 60, <<"exp">> => Now + 8 * 60}),
         Header = url64(<<"{\"alg\":\"RS256\",\"typ\":\"JWT\"}">>),

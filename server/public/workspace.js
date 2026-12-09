@@ -19,6 +19,7 @@ let archivePages = [""];
 let nextArchive;
 let editingCard;
 let labelBusy = false;
+let githubAccountRequest = 0;
 
 const boardApi = () => "/api/boards/" + board().dataset.id;
 const selectedLabels = () => new URLSearchParams(location.search).get("labels") || "";
@@ -389,6 +390,112 @@ function hiddenField(name,value) {
   return field;
 }
 
+const githubAccountApi = "/api/profile/github";
+
+function githubAccountInput(label, options) {
+  const field = element("label", "", label);
+  const input = element("input");
+  Object.assign(input, options);
+  field.append(input);
+  return field;
+}
+
+function githubAccountForm(operation, label, fields = []) {
+  const form = element("form");
+  form.method = "post";
+  form.action = githubAccountApi;
+  const submit = element("button", operation === "remove" ? "secondary" : "primary", label);
+  submit.type = "submit";
+  const error = element("p", "form-error");
+  error.setAttribute("role", "alert");
+  form.append(hiddenField("operation",operation), ...fields, error, submit);
+  return form;
+}
+
+async function githubAccount(message = "") {
+  const dialog = $("#github-account");
+  const root = $("#github-account-content");
+  const status = $("#github-account-status");
+  const request = ++githubAccountRequest;
+  status.textContent = "Carregando…";
+  root.replaceChildren();
+  try {
+    const response = await fetch(githubAccountApi);
+    if (!response.ok) throw new Error("Não foi possível carregar a configuração do GitHub.");
+    const data = await response.json();
+    if (!dialog.open || request !== githubAccountRequest) return;
+    status.textContent = message || (data.enabled ? "" : "O GitHub pessoal está indisponível nesta implantação.");
+    if (data.enabled) {
+      const create = element("a", "", "Criar GitHub App");
+      create.href = "https://github.com/settings/apps/new";
+      create.target = "_blank";
+      create.rel = "noopener noreferrer";
+      root.append(githubAccountInput("URL do webhook", {value:data.webhook, readOnly:true}));
+      if (!data.webhook.startsWith("https://")) {
+        root.append(element("p", "muted", "Para receber eventos do GitHub, configure uma URL pública HTTPS para o webhook."));
+      }
+      root.append(element("p", "muted", "Conceda escrita em Issues, assine Issues, Label e Repository e instale o App nos repositórios públicos que deseja usar."), create);
+      const setup = element("details", "github-settings-group");
+      setup.open = !data.installation;
+      setup.append(element("summary", "", data.installation ? "Atualizar credenciais do App" : "Vincular GitHub App"),
+        githubAccountForm("save", "Verificar e salvar", [
+          githubAccountInput("App ID", {name:"app", inputMode:"numeric", pattern:"[0-9]+", required:true}),
+          githubAccountInput("Installation ID", {name:"installation", inputMode:"numeric", pattern:"[0-9]+",
+            value:data.installation || "", readOnly:!!data.installation, required:true}),
+          githubAccountInput("Chave privada do App (.pem)", {name:"pem", type:"file", accept:".pem", required:true}),
+          githubAccountInput("Secret do webhook", {name:"secret", type:"password", minLength:32, maxLength:256,
+            autocomplete:"off", required:true}),
+          githubAccountInput("Repositório (dono/nome)", {name:"repository", value:data.repositories[0] || "",
+            maxLength:201, required:true})
+        ]));
+      root.append(setup);
+    }
+    if (data.installation) {
+      const repositories = element("ul");
+      for (const name of data.repositories) repositories.append(element("li", "", name));
+      root.append(element("h3", "", "Repositórios autorizados"), repositories);
+      if (data.enabled) root.append(githubAccountForm("add", "Autorizar repositório", [
+        githubAccountInput("Repositório (dono/nome)", {name:"repository", maxLength:201, required:true})
+      ]));
+      root.append(githubAccountForm("remove", "Remover App"));
+    }
+  } catch (error) {
+    if (request === githubAccountRequest) status.textContent = error.message;
+  }
+}
+
+async function saveGithubAccount(form) {
+  const submit = $("button[type=submit]", form);
+  if (submit.disabled) return;
+  const fields = new FormData(form);
+  const operation = fields.get("operation");
+  if (operation === "remove" && !window.confirm("Remover as credenciais e os repositórios autorizados deste App?")) return;
+  const error = $(".form-error", form);
+  error.textContent = "";
+  submit.disabled = true;
+  form.setAttribute("aria-busy", "true");
+  try {
+    const pem = fields.get("pem");
+    if (pem) {
+      if (pem.size > 16_384) {
+        error.textContent = "Escolha um arquivo PEM de até 16 KB.";
+        return;
+      }
+      fields.set("pem", await pem.text());
+    }
+    await post(githubAccountApi, new URLSearchParams(fields));
+    form.reset();
+    if ($("#github-account").open) {
+      await githubAccount(operation === "remove" ? "GitHub App removido." : "Configuração do GitHub salva.");
+    }
+  } catch (failure) {
+    error.textContent = failure.status ? failure.message : "Não foi possível salvar. Tente novamente.";
+  } finally {
+    submit.disabled = false;
+    form.removeAttribute("aria-busy");
+  }
+}
+
 function githubSelect(name,label,options,selected = "") {
   const field = element("label","",label);
   const select = element("select");
@@ -538,6 +645,7 @@ function openDialog(id, trigger) {
   ($("input:not([type=hidden]):not(:disabled)",dialog) || $("button",dialog))?.focus();
   if (id === "archive") showArchive();
   if (id === "github-settings") githubSettings();
+  if (id === "github-account") githubAccount();
   if (id === "task") taskGithub(card,dialog);
 }
 
@@ -611,7 +719,13 @@ document.addEventListener("change", async event => {
     if (dialog.open) input.focus();
   }
 });
-document.addEventListener("close", () => { if (refreshAgain || desiredVersion > revision()) refresh(true); }, true);
+document.addEventListener("close", event => {
+  if (event.target.id === "github-account" && !event.target.open) {
+    githubAccountRequest++;
+    $("#github-account-content").replaceChildren();
+  }
+  if (refreshAgain || desiredVersion > revision()) refresh(true);
+}, true);
 document.addEventListener("keydown", event => {
   const dialog = activeDialog();
   if (event.key === "Escape" && dialog) {
@@ -628,6 +742,7 @@ document.addEventListener("keydown", event => {
 document.addEventListener("submit", async event => {
   const form = event.target;
   event.preventDefault();
+  if (form.getAttribute("action") === githubAccountApi) { saveGithubAccount(form); return; }
   if (form.id === "archive-search") { showArchive(); return; }
   if (form.id === "label-filter-form") {
     const labels = new FormData(form).getAll("filter-label");

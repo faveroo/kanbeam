@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import secrets
+import subprocess
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -49,6 +50,57 @@ class Service(unittest.TestCase):
         self.assertEqual(requests.post(endpoint,data=body,headers=headers,timeout=10).status_code, 202)
         headers["X-Hub-Signature-256"] = "sha256=" + "0"*64
         self.assertEqual(requests.post(endpoint,data=body,headers=headers,timeout=10).status_code, 401)
+
+    @unittest.skipUnless(os.getenv("KANBEAM_TEST_PERSONAL_GITHUB"), "requires disposable personal GitHub settings")
+    def test_personal_github_settings_and_webhook_authentication(self):
+        import psycopg
+
+        path = "/api/profile/github"
+        self.assertEqual(requests.get(self.base + path, timeout=10).status_code, 401)
+        self.assertEqual(self.post("profile/github", operation="save", installation="1").status_code, 422)
+        original = self.client.get(self.base + path, timeout=10).json()
+        self.assertTrue(original["enabled"])
+        self.assertIsNone(original["installation"])
+        installation = secrets.randbits(60) + 1
+        secret = secrets.token_hex(32)
+        # The fixture can verify webhooks and has no GitHub private key.
+        seal = """
+          [Installation, Secret] = init:get_plain_arguments(),
+          Key = binary:decode_hex(list_to_binary(os:getenv("GITHUB_CREDENTIALS_KEY"))),
+          Nonce = crypto:strong_rand_bytes(12),
+          AAD = iolist_to_binary(["kanbeam-github-v1:", Installation]),
+          Plain = iolist_to_binary(json:encode(#{secret => list_to_binary(Secret)})),
+          {Cipher, Tag} = crypto:crypto_one_time_aead(aes_256_gcm, Key, Nonce, Plain, AAD, 16, true),
+          io:put_chars(base64:encode(<<Nonce/binary, Tag/binary, Cipher/binary>>)), halt().
+        """
+        sealed = subprocess.run(["erl", "-noshell", "-eval", seal, "-extra", str(installation), secret],
+                                capture_output=True, text=True, check=True, timeout=15).stdout.strip()
+
+        with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
+            owner = db.execute("SELECT id FROM accounts WHERE email=%s", (self.email,)).fetchone()[0]
+            db.execute("SELECT github_authorize_repository(%s,%s,'',%s,202,'example/personal')",
+                       (owner, installation, sealed))
+            try:
+                settings = self.client.get(self.base + path, timeout=10).json()
+                self.assertEqual(settings, {**original, "installation": str(installation),
+                                            "repositories": ["example/personal"]})
+
+                def deliver(body_installation, signing_secret):
+                    body = json.dumps(dict(installation={"id": body_installation}, repository={"id": 202},
+                                           action="opened", issue={"id": 7, "number": 5})).encode()
+                    signature = hmac.new(signing_secret.encode(), body, hashlib.sha256).hexdigest()
+                    return requests.post(settings["webhook"], data=body, timeout=10, headers={
+                        "Content-Type": "application/json", "X-GitHub-Event": "issues",
+                        "X-GitHub-Delivery": str(uuid4()), "X-Hub-Signature-256": "sha256=" + signature,
+                    }).status_code
+
+                self.assertEqual(deliver(installation, "wrong-secret"), 401)
+                self.assertEqual(deliver(installation + 1, secret), 401)
+                self.assertEqual(deliver(installation, secret), 202)
+                self.assertEqual(self.post("profile/github", operation="remove").status_code, 200)
+                self.assertEqual(deliver(installation, secret), 404)
+            finally:
+                db.execute("DELETE FROM github_installations WHERE id=%s", (installation,))
 
     @unittest.skipUnless(os.getenv("KANBEAM_TEST_WORKER"), "requires the disposable GitHub App configuration")
     def test_github_worker_persists_key_failure_and_remains_available(self):

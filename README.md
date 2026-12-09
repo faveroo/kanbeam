@@ -29,16 +29,17 @@ Em novos quadros, **Concluído** registra a data de conclusão ao receber uma ta
 
 ## GitHub Issues
 
-O [guia para retomar a integração](GITHUB_INTEGRATION.md) detalha a configuração do App e o roteiro de validação de ponta a ponta.
+O [guia de integração](GITHUB_INTEGRATION.md) detalha a configuração e o roteiro de validação de ponta a ponta.
 
-O GitHub App pode sincronizar quadros com **repositórios públicos**. A implantação concede acesso a contas específicas do Kanbeam, e o proprietário escolhe os repositórios do quadro. As issues públicas importadas ficam visíveis a todos os participantes autorizados no quadro. Editores do quadro podem provocar alterações externas ao editar tarefas vinculadas quando esses campos estiverem habilitados. A criação explícita de issues, a importação e a administração da integração exigem o proprietário.
+Cada conta pode conectar seu GitHub App em **Meu perfil → Meu GitHub** e autorizar os **repositórios públicos** da instalação. O proprietário do quadro escolhe os repositórios que deseja sincronizar em **Opções → Integrações**. Participantes do quadro podem ver as issues importadas. Editores podem atualizar no GitHub os campos sincronizados das tarefas vinculadas. A criação explícita de issues, a importação e a administração da integração exigem o proprietário.
 
 ### Configurar o App
 
-1. Crie um GitHub App com **Issues: Read and write** e a permissão obrigatória **Metadata: Read**. Selecione os eventos **Issues**, **Label** e **Repository**. O GitHub entrega os eventos de ciclo de vida da instalação aos Apps. Configure a URL pública HTTPS como `https://seu-dominio/webhooks/github` e defina um secret aleatório exclusivo. [Permissões do GitHub App](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps), [eventos de webhook](https://docs.github.com/en/webhooks/webhook-events-and-payloads).
-2. Instale o App somente nos repositórios escolhidos. Gere uma chave privada, limite a leitura ao usuário do serviço e configure `GITHUB_APP_ID`, `GITHUB_APP_KEY_FILE` e `GITHUB_WEBHOOK_SECRET` no ambiente do app. Com Compose, monte o PEM como arquivo somente leitura por meio de um override e informe o caminho **dentro do contêiner** em `GITHUB_APP_KEY_FILE`. O UID padrão do contêiner é `65534`. [JWT do App](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app), [tokens de instalação](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app).
-3. Confirme a autorização do proprietário do quadro no GitHub. Com a conexão de migração em `DATABASE_URL`, execute `python scripts/github_access.py grant proprietario@exemplo.com ID_INSTALACAO ID_REPOSITORIO dono/repositorio`. Os dois IDs são numéricos e estáveis. A concessão também pode ser retirada com `revoke` seguido do e-mail e dos dois IDs. Para responsáveis, confirme as duas identidades e execute `python scripts/github_access.py map-identity pessoa@exemplo.com ID_USUARIO_GITHUB`. Se houver várias atribuições no GitHub, o Kanbeam usa a primeira identidade mapeada que participa do quadro.
-4. Em **Opções → Integrações**, conecte um repositório autorizado, escolha as colunas de entrada, conclusão e reabertura e selecione os campos sincronizados. Após verificar o acesso, **Importar issues** importa o acervo existente e descarta pull requests. **Criar issue no GitHub**, no detalhe de uma tarefa local, é uma ação explícita. **Pausar**, **Revalidar acesso** e **Remover integração** ficam nas mesmas configurações.
+1. Abra **Meu GitHub** e copie a URL do webhook da conta. Crie um GitHub App com **Issues: Read and write** e mantenha **Metadata: Read-only**. Configure a URL e um secret aleatório exclusivo. Assine os eventos **Issues**, **Label** e **Repository**. [Criar um GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app).
+2. Instale o App nos repositórios escolhidos e gere uma chave privada. Em **Meu GitHub**, informe o App ID, o Installation ID, o PEM, o secret e o nome `dono/repositório`. O Kanbeam verifica que o App está autorizado a escrever em Issues e guarda as credenciais criptografadas. Use **Autorizar repositório** para adicionar outros repositórios da instalação.
+3. Em **Opções → Integrações**, conecte um repositório autorizado, escolha as colunas de entrada, conclusão e reabertura e selecione os campos sincronizados. **Importar issues** importa o acervo existente. **Criar issue no GitHub** fica no detalhe de uma tarefa local. Para trocar de instalação, remova as integrações correspondentes dos quadros e então remova o App em **Meu GitHub**.
+
+A implantação precisa de `GITHUB_CREDENTIALS_KEY`, uma chave de 32 bytes em hexadecimal. `scripts/local_env.py` já gera a chave para novos ambientes. Guarde-a com o backup do banco, pois ela é necessária para ler as credenciais salvas. A configuração compartilhada por `GITHUB_APP_ID`, `GITHUB_APP_KEY_FILE`, `GITHUB_WEBHOOK_SECRET` e concessões via `scripts/github_access.py` continua disponível para instalações existentes.
 
 ### Sincronização e conflitos
 
@@ -71,6 +72,8 @@ No Windows, o compilador Gleam usa links simbólicos para as pastas `priv` das d
 | `APP_ORIGIN` | Origem pública exata, sem barra final. HTTPS em hosts remotos e HTTP em loopback para desenvolvimento. |
 | `PORT` | Porta HTTP, padrão 8000. |
 | `BIND_ADDRESS` | Interface de escuta, padrão 127.0.0.1. O contêiner configura 0.0.0.0. |
+| `GITHUB_CREDENTIALS_KEY` | Chave de 32 bytes em hexadecimal. Habilita a configuração de Apps por conta e protege as credenciais no banco. |
+| `GITHUB_WEBHOOK_BASE_URL` | Origem HTTPS pública para os webhooks, quando diferente de `APP_ORIGIN`. |
 
 ## Verificar
 

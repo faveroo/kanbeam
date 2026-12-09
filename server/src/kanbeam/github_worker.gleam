@@ -9,6 +9,7 @@ import gleam/otp/actor
 import gleam/result
 import gleam/uri
 import kanbeam/beam/rooms
+import kanbeam/github_account
 import kanbeam/storage
 import pog
 import wisp
@@ -24,6 +25,7 @@ type Job {
     item: String,
     installation: Int,
     repository: Int,
+    credential: String,
     mode: String,
     page: Int,
     since: Option(String),
@@ -31,13 +33,18 @@ type Job {
 }
 
 @external(erlang, "kanbeam_github", "repository")
-fn repository(installation: Int, repository: Int) -> Result(String, ApiError)
+fn repository(
+  installation: Int,
+  repository: Int,
+  credential: String,
+) -> Result(String, ApiError)
 
 @external(erlang, "kanbeam_github", "api")
 fn api(
   method: String,
   installation: Int,
   repository: Int,
+  credential: String,
   owner_name: String,
   endpoint: String,
   body: String,
@@ -68,6 +75,10 @@ fn issue_number(raw: String) -> Result(Int, Nil)
 fn find_created(raw: String, marker: String) -> Result(Int, Nil)
 
 pub fn configured() -> Bool {
+  github_account.enabled() || shared_app_configured()
+}
+
+fn shared_app_configured() -> Bool {
   case
     envoy.get("GITHUB_APP_ID"),
     envoy.get("GITHUB_APP_KEY_FILE"),
@@ -102,7 +113,9 @@ pub fn start(db: pog.Connection) {
     case
       storage.scalar(
         db,
-        "select job from github_claim() as job where job is not null",
+        "with claimed as materialized (select github_claim()::jsonb as job)
+        select (job || jsonb_build_object('credential',coalesce(i.credential,'')))::text
+        from claimed join github_installations i on i.id=(job->>'installation')::bigint",
         [],
       )
     {
@@ -137,6 +150,7 @@ fn job_decoder() {
   use item <- decode.field("item", decode.string)
   use installation <- decode.field("installation", decode.int)
   use repository <- decode.field("repository", decode.int)
+  use credential <- decode.field("credential", decode.string)
   use params <- decode.field("data", data)
   decode.success(Job(
     id,
@@ -145,6 +159,7 @@ fn job_decoder() {
     item,
     installation,
     repository,
+    credential,
     params.0,
     params.1,
     params.2,
@@ -198,7 +213,9 @@ fn save_result(db: pog.Connection, job: Job, value: Result(Nil, ApiError)) {
 }
 
 fn process_job(db: pog.Connection, job: Job) {
-  let result = case repository(job.installation, job.repository) {
+  let result = case
+    repository(job.installation, job.repository, job.credential)
+  {
     Error(#(code, 0)) if code == 403 || code == 404 || code == 422 ->
       Error(#(451, 0))
     Error(error) -> Error(error)
@@ -225,7 +242,15 @@ fn github(
   endpoint: String,
   payload: String,
 ) {
-  api(method, job.installation, job.repository, name, endpoint, payload)
+  api(
+    method,
+    job.installation,
+    job.repository,
+    job.credential,
+    name,
+    endpoint,
+    payload,
+  )
 }
 
 fn run(db: pog.Connection, job: Job, name: String) -> Result(Nil, ApiError) {

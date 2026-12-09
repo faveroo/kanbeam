@@ -1,105 +1,45 @@
-# Retomar a integração com o GitHub
+# Configurar a integração com o GitHub
 
-O código da integração já está no Kanbeam. A validação local cobriu o webhook, a fila e a leitura pública da API. Falta instalar um GitHub App autorizado e testar as escritas no GitHub de ponta a ponta. Comece com um **repositório público de teste**, com Issues habilitadas, e um quadro criado para essa verificação. Os participantes do quadro poderão ver as issues importadas. Editores podem alterar os campos sincronizados das tarefas vinculadas.
+Cada conta do Kanbeam pode vincular uma instalação do seu GitHub App e autorizar vários repositórios públicos dessa instalação. Comece com um repositório de teste com Issues habilitadas. Os participantes do quadro poderão ver as issues importadas e os editores poderão alterar os campos sincronizados das tarefas vinculadas.
 
-## 1. Criar e instalar o GitHub App
+## 1. Habilitar a configuração por conta na implantação
 
-1. Em **Settings → Developer settings → GitHub Apps**, escolha **New GitHub App**. Use uma conta ou organização em que você possa instalar o App. Selecione **Only on this account** se a instalação for na mesma conta. [Criar um GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app).
-2. Em **Repository permissions**, configure **Issues** como **Read and write** e mantenha **Metadata** como **Read-only**. Em **Subscribe to events**, marque **Issues**, **Label** e **Repository**. [Eventos de webhook](https://docs.github.com/en/webhooks/webhook-events-and-payloads).
-3. Ative o webhook para `https://SEU-HOST/webhooks/github`. Use um secret único, mantenha a verificação SSL e guarde o valor em um gerenciador de senhas. O GitHub precisa alcançar esse endereço pela internet. Para testar com o Kanbeam no Windows, encaminhe somente `POST /webhooks/github` por um proxy HTTPS que preserve o corpo e os cabeçalhos da entrega. Você pode continuar abrindo o quadro em `http://localhost:8000`. [Webhooks de GitHub Apps](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/using-webhooks-with-github-apps).
-4. Na página do App, anote o **App ID** e gere uma chave privada. Guarde o arquivo PEM fora do repositório, com leitura restrita ao usuário que executa o serviço. [Chaves privadas](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps).
-5. Em **Install App**, escolha **Only select repositories** e selecione apenas o repositório de teste. Anote o **Installation ID**, disponível na configuração da instalação ou no campo `installation.id` da entrega do GitHub. O **Repository ID** aparece em `repository.id` nas entregas de issues e pode ser consultado pelo PowerShell abaixo. [Instalar seu GitHub App](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app).
+Defina `GITHUB_CREDENTIALS_KEY` no ambiente do servidor. Use uma chave aleatória de 32 bytes em hexadecimal e preserve-a nos backups da implantação. `python scripts/local_env.py` já inclui a chave em um `.env` novo. Em um ambiente existente, gere apenas o valor da chave com `python -c "import secrets; print(secrets.token_hex(32))"` e adicione-o à configuração existente.
 
-```powershell
-$repo = 'DONO/REPOSITORIO'
-(Invoke-RestMethod "https://api.github.com/repos/$repo").id
-```
+- **Docker Compose.** Na raiz do repositório, suba com `docker compose up --build -d`. O serviço de migração aplica o esquema e atualiza as permissões da conta de runtime.
+- **Gleam direto no Windows.** Com PostgreSQL 17 e o ambiente Python preparados, execute `scripts/migrate.py` e depois `scripts/runtime_role.py` com `DATABASE_URL` da migração e `APP_DB_PASSWORD` da conta de runtime. Inicie `gleam run` em `server/` com o `DATABASE_URL` de runtime, `APP_ORIGIN` e `GITHUB_CREDENTIALS_KEY` no ambiente. O `.env` é lido pelo Compose. Ao iniciar o Gleam direto, exporte as variáveis na sessão do PowerShell. [Desenvolvimento sem contêiner](README.md#desenvolvimento-sem-contêiner).
 
-## 2. Configurar o Kanbeam e conceder acesso
+O GitHub precisa alcançar a URL do webhook por HTTPS. Quando o endereço público do webhook for diferente de `APP_ORIGIN`, configure `GITHUB_WEBHOOK_BASE_URL` com a origem pública. Em desenvolvimento local, encaminhe apenas `POST /webhooks/github/<id-da-conta>` por um proxy que preserve o corpo e os cabeçalhos. O quadro pode continuar disponível em `http://localhost:8000`.
 
-O processo do Kanbeam precisa receber `GITHUB_APP_ID`, `GITHUB_APP_KEY_FILE` e `GITHUB_WEBHOOK_SECRET` ao iniciar. O arquivo PEM e o secret ficam fora do Git. A concessão exige a conexão de **migração** com o banco. Use a conta de runtime ao iniciar o servidor.
+## 2. Criar e conectar seu GitHub App
 
-### Windows com a instalação local deste projeto
+1. Entre no Kanbeam, abra **Meu perfil → Meu GitHub** e copie a **URL do webhook**.
+2. Na conta ou organização do GitHub, crie um GitHub App. Escolha **Only on this account** se a instalação for na mesma conta. Use a URL que o Kanbeam mostrou, mantenha a verificação SSL e defina um secret aleatório exclusivo com pelo menos 32 caracteres. [Criar um GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app).
+3. Em **Repository permissions**, conceda **Issues: Read and write** e mantenha **Metadata: Read-only**. Em **Subscribe to events**, marque **Issues**, **Label** e **Repository**. [Eventos de webhook](https://docs.github.com/en/webhooks/webhook-events-and-payloads).
+4. Anote o **App ID** e gere a chave privada PEM. Em **Install App**, escolha **Only select repositories** e selecione o repositório de teste. O **Installation ID** aparece no endereço da página de configuração da instalação e no campo `installation.id` dos eventos. [Gerenciar chaves privadas](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps) · [Instalar seu GitHub App](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app).
+5. Em **Meu GitHub**, informe o **App ID**, o **Installation ID**, o PEM, o secret e o nome `dono/repositório`. Selecione **Verificar e salvar**. Para acrescentar outro repositório da instalação, use **Autorizar repositório**. Para trocar o PEM ou o secret, use **Atualizar credenciais do App**. Para mudar de instalação, remova suas integrações dos quadros antes de remover o App da conta.
 
-Os comandos abaixo partem da raiz do repositório e usam o PostgreSQL local em `127.0.0.1:55459`. Se o banco estiver parado, inicie-o primeiro.
+## 3. Conectar um quadro e validar a sincronização
 
-```powershell
-$local = Join-Path $env:LOCALAPPDATA 'Kanbeam'
-& (Join-Path $local 'postgresql-17/bin/pg_ctl.exe') start -D (Join-Path $local 'database') -l (Join-Path $local 'postgres.log') -o '-h 127.0.0.1 -p 55459' -w
-```
+Como proprietário do quadro, abra **Opções → Integrações → Conectar repositório**. Escolha a coluna de entrada, a de reabertura e ao menos uma de conclusão. Habilite título, descrição, etiquetas e fechamento/reabertura para o primeiro teste. Aguarde o estado **Ativa**.
 
-Prepare o ambiente Python uma vez, caso ainda não tenha uma venv na raiz.
+- [ ] Clique em **Importar issues**. Confirme que uma issue existente aparece com o número e o link corretos e que pull requests ficam fora da importação.
+- [ ] Crie uma issue pelo GitHub. Confirme que ela chega à coluna de entrada. Edite o título ou adicione uma etiqueta e confira a alteração no quadro.
+- [ ] Mova a tarefa para uma coluna de conclusão. Confirme que a issue fecha no GitHub. Mova a tarefa de volta a uma coluna ativa e confirme a reabertura.
+- [ ] Feche a issue, arquive a tarefa vinculada e reabra a issue no GitHub. Confirme que a tarefa existente retorna à coluna de reabertura.
+- [ ] Abra uma tarefa local e selecione **Criar issue no GitHub**. Confirme que o GitHub recebe uma issue e que a tarefa fica sincronizada.
+- [ ] No GitHub App, reenvie uma entrega já processada em **Advanced → Recent deliveries**. Confirme que o quadro mantém um único cartão para a issue. [Consultar entregas do webhook](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/viewing-webhook-deliveries).
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r tests/requirements.txt
-```
+Para sincronizar responsáveis, confirme a identidade da pessoa nos dois sistemas e que ela participa do quadro. Com a conexão de migração, use `python scripts/github_access.py map-identity EMAIL_KANBEAM ID_USUARIO_GITHUB` e habilite **Responsável do GitHub** nas configurações da integração.
 
-Aplique as migrações do checkout atual ao banco local.
-
-```powershell
-$cfg = ConvertFrom-StringData (Get-Content -Raw -LiteralPath .env)
-$migrationPassword = [uri]::EscapeDataString($cfg.POSTGRES_PASSWORD)
-$env:DATABASE_URL = "postgresql://kanbeam_migrate:${migrationPassword}@127.0.0.1:55459/kanbeam"
-.\.venv\Scripts\python.exe scripts/migrate.py
-```
-
-Use a mesma sessão do PowerShell para iniciar o servidor. Se houver uma instância do Kanbeam já atendendo na porta 8000, encerre essa instância primeiro. O PostgreSQL pode continuar rodando.
-
-```powershell
-$appPassword = [uri]::EscapeDataString($cfg.APP_DB_PASSWORD)
-$env:DATABASE_URL = "postgresql://kanbeam_app:${appPassword}@127.0.0.1:55459/kanbeam"
-$env:APP_ORIGIN = 'http://localhost:8000'
-$env:BIND_ADDRESS = '127.0.0.1'
-$env:PORT = '8000'
-$env:GITHUB_APP_ID = Read-Host 'App ID'
-$env:GITHUB_APP_KEY_FILE = Read-Host 'Caminho absoluto do PEM'
-$webhookSecret = Read-Host 'Secret do webhook' -AsSecureString
-$env:GITHUB_WEBHOOK_SECRET = [System.Net.NetworkCredential]::new('', $webhookSecret).Password
-Set-Location server
-gleam run
-```
-
-Entre no Kanbeam com a conta que vai ser proprietária do quadro. Em outro PowerShell na raiz do repositório, use a conexão de migração para conceder acesso. Troque o e-mail, o **Installation ID**, o **Repository ID** e o nome completo do repositório pelos seus valores.
-
-```powershell
-$cfg = ConvertFrom-StringData (Get-Content -Raw -LiteralPath .env)
-$migrationPassword = [uri]::EscapeDataString($cfg.POSTGRES_PASSWORD)
-$env:DATABASE_URL = "postgresql://kanbeam_migrate:${migrationPassword}@127.0.0.1:55459/kanbeam"
-.\.venv\Scripts\python.exe scripts/github_access.py grant 'email@exemplo.com' 123456 789012 'DONO/REPOSITORIO'
-```
-
-### Docker Compose
-
-Defina as três variáveis no ambiente da implantação. Monte o PEM como somente leitura em um override do Compose e use o caminho **dentro do contêiner** em `GITHUB_APP_KEY_FILE`. Garanta acesso de leitura para o UID `65534`. Suba o projeto com `docker compose up --build -d`. Após a criação da conta no Kanbeam, o serviço `migrate` pode executar a concessão. [Implantação do Kanbeam](README.md#implantar).
-
-```powershell
-docker compose run --rm migrate python scripts/github_access.py grant email@exemplo.com 123456 789012 DONO/REPOSITORIO
-```
-
-## 3. Conectar o quadro e validar
-
-Abra **Opções → Integrações → Conectar repositório** como proprietário. Escolha uma coluna de entrada, uma de reabertura e pelo menos uma de conclusão. Para o primeiro teste, habilite título, descrição, etiquetas e fechamento/reabertura. Aguarde o estado **Ativa**.
-
-- [ ] Clique em **Importar issues**. Confirme que uma issue existente aparece com o número e o link correto e que um pull request fica fora da importação.
-- [ ] Crie uma issue nova pelo GitHub. Confirme que ela aparece na coluna de entrada. Edite o título ou aplique uma etiqueta e verifique a atualização no quadro.
-- [ ] No Kanbeam, mova a tarefa vinculada para uma coluna de conclusão. Confirme que a issue fecha no GitHub. Mova de volta para uma coluna ativa e confirme a reabertura.
-- [ ] Feche a issue, arquive a tarefa vinculada e reabra a issue no GitHub. Confirme que a mesma tarefa volta à coluna configurada para reabertura.
-- [ ] Abra uma tarefa local e use **Criar issue no GitHub**. Confirme que uma única issue aparece no GitHub e que o estado da tarefa muda de pendente para sincronizada.
-- [ ] No GitHub App, em **Advanced → Recent deliveries**, reenvie a entrega de uma issue já processada. Confirme que o quadro continua com um único cartão para essa issue. [Consultar entregas do webhook](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/viewing-webhook-deliveries).
-
-Se for validar responsáveis, confirme a identidade da pessoa nos dois sistemas e que ela participa do quadro. Na mesma sessão e com a mesma conexão usadas para `grant`, execute o script `github_access.py` com `map-identity EMAIL_KANBEAM ID_USUARIO_GITHUB`. Habilite **Responsável do GitHub** nas configurações da integração.
-
-## Onde verificar se algo travar
+## Diagnóstico
 
 | Sintoma | O que conferir |
 | --- | --- |
-| O repositório está ausente da lista | Confirme o e-mail do proprietário, os IDs da concessão e se o comando foi executado no mesmo banco do servidor. |
-| A integração fica em **Verificando acesso** | Confira as três variáveis no processo ativo, a leitura do PEM e a instalação do App. Após corrigir a configuração, use **Pausar integração** e depois **Revalidar acesso** para solicitar outra verificação. |
-| A entrega registra HTTP 401 | Confira se o App e o servidor usam o mesmo secret e se o proxy entrega o corpo original e o cabeçalho `X-Hub-Signature-256`. |
-| A entrega registra HTTP 202 e o quadro continua igual | Confirme a instalação, o repositório e o estado **Ativa**. O 202 confirma o recebimento. A sincronização é assíncrona. Consulte **Falhas de sincronização** nas configurações. |
-| A integração está em **Acesso indisponível** | Confira se o repositório continua público, com Issues habilitadas e acesso concedido à instalação. Depois, use **Revalidar acesso**. |
-| Uma operação recebeu HTTP 429 do GitHub | Aguarde a liberação da cota. A fila adia as próximas chamadas automaticamente. |
-| A criação ficou com status 460 | Abra o repositório e verifique se a issue já existe. Se encontrar a issue criada pela solicitação, use **Tentar novamente** em **Integrações** para que o Kanbeam procure o vínculo pelo marcador da operação. |
+| Não é possível salvar o App | Confira se o PEM pertence ao App ID, o App foi instalado no repositório público indicado e tem escrita em Issues. |
+| A lista do quadro não mostra o repositório | Autorize o repositório em **Meu GitHub** usando a conta proprietária do quadro. |
+| O GitHub registra HTTP 401 na entrega | Confira a URL da conta, o secret da instalação e se o proxy preserva `X-Hub-Signature-256` e o corpo original. |
+| A integração fica em **Verificando acesso** ou **Acesso indisponível** | Confira a instalação, as permissões e o estado do repositório no GitHub. Corrija o acesso e use **Revalidar acesso**. |
+| A criação ficou com status 460 | Procure a issue no GitHub e use **Tentar novamente** em **Integrações** para que o Kanbeam procure o vínculo pelo marcador da operação. |
 
-No Windows, os logs aparecem no terminal ao executar `gleam run`. No Compose, use `docker compose logs -f app`. Registre os números das issues e IDs de entrega ao concluir o roteiro. Guarde credenciais e corpos de webhook fora dos registros compartilhados. As decisões de sincronização estão no [README](README.md#sincronização-e-conflitos) e os resultados anteriores em [VALIDATION.md](VALIDATION.md#cobertura-da-expansão).
+A configuração compartilhada anterior ainda usa `/webhooks/github`, `GITHUB_APP_ID`, `GITHUB_APP_KEY_FILE`, `GITHUB_WEBHOOK_SECRET` e concessões de `scripts/github_access.py`. As regras de sincronização estão no [README](README.md#sincronização-e-conflitos).

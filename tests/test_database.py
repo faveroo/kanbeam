@@ -206,12 +206,15 @@ class BoardCommands(unittest.TestCase):
         return self.scalar("SELECT board_github_command(%s,%s,%s,%s,%s,%s)",
                            user or self.owner, self.board, version, uuid4().hex, kind, Jsonb(fields))
 
-    def github_setup(self):
+    def github_setup(self, personal=False):
         install = 101
         repository = 202
-        self.db.execute("INSERT INTO github_installations VALUES (%s)", (install,))
-        self.db.execute("INSERT INTO github_repositories VALUES (%s,%s,'example/public')", (install, repository))
-        self.db.execute("INSERT INTO github_repository_grants VALUES (%s,%s,%s)", (install, repository, self.owner))
+        if personal:
+            self.scalar("SELECT github_authorize_repository(%s,101,'','sealed',202,'example/public')", self.owner)
+        else:
+            self.db.execute("INSERT INTO github_installations VALUES (%s)", (install,))
+            self.db.execute("INSERT INTO github_repositories VALUES (%s,%s,'example/public')", (install, repository))
+            self.db.execute("INSERT INTO github_repository_grants VALUES (%s,%s,%s)", (install, repository, self.owner))
         fields = dict(repository=f"{install}:{repository}", new=self.lanes[0], reopen=self.lanes[1],
                       done=self.lanes[2], title=True, description=True, labels=True, assignees=True, state=True)
         with self.assertRaises(psycopg.Error) as denied, self.db.transaction():
@@ -242,6 +245,33 @@ class BoardCommands(unittest.TestCase):
         issue.update(fields)
         self.scalar("SELECT github_apply_issue(%s,%s,%s,%s)", job["id"], job["lease_token"], Jsonb(issue), mode)
         return self.scalar("SELECT task_id FROM task_external_links WHERE board_id=%s", self.board)
+
+    def test_personal_app_restricts_grants_webhooks_and_credential_replacement(self):
+        integration = self.github_setup(personal=True)
+        with self.assertRaises(psycopg.Error) as grant, self.db.transaction():
+            self.db.execute("INSERT INTO github_repository_grants VALUES (101,202,%s)", (self.stranger,))
+        self.assertEqual(grant.exception.sqlstate, "KB403")
+        with self.assertRaises(psycopg.Error) as claim, self.db.transaction():
+            self.scalar("SELECT github_authorize_repository(%s,101,'','another',202,'example/public')", self.stranger)
+        self.assertEqual(claim.exception.sqlstate, "KB409")
+        with self.assertRaises(psycopg.Error) as removal, self.db.transaction():
+            self.scalar("SELECT github_remove_personal_app(%s,101)", self.owner)
+        self.assertEqual(removal.exception.sqlstate, "KB409")
+
+        self.scalar("SELECT github_authorize_repository(%s,101,'sealed','rotated',202,'example/public')", self.owner)
+        delivery = "personal-delivery"
+        receive = "SELECT github_receive_scoped(%s,'issue',101,202,45,123456,'{}',%s,%s)"
+        self.assertFalse(self.scalar(receive, delivery, "", ""))
+        self.assertFalse(self.scalar(receive, delivery, self.stranger, "rotated"))
+        self.assertFalse(self.scalar(receive, delivery, self.owner, "sealed"))
+        self.db.execute("INSERT INTO webhook_deliveries(id,event,installation_id) VALUES (%s,'issue',303)",
+                        (delivery,))
+        self.assertTrue(self.scalar(receive, delivery, self.owner, "rotated"))
+        self.assertFalse(self.scalar(receive, delivery, self.owner, "rotated"))
+
+        self.github_command("github.remove", {"integration": integration})
+        self.scalar("SELECT github_remove_personal_app(%s,101)", self.owner)
+        self.assertEqual(self.scalar("SELECT count(*) FROM github_repository_grants WHERE installation_id=101"), 0)
 
     def test_github_deduplicates_imports_and_restores_reopened_issue(self):
         integration = self.github_setup()
