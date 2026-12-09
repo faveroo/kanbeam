@@ -242,7 +242,7 @@ fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
     http.Get, ["health"] -> {
       use _ <- output(storage.one(
         db,
-        "select name from schema_migrations where name='013_scope_github_deliveries.sql'",
+        "select name from schema_migrations where name='015_github_label_merge.sql'",
         [],
         decode.at([0], decode.string),
       ))

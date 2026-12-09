@@ -29,6 +29,7 @@ type Job {
     mode: String,
     page: Int,
     since: Option(String),
+    issue_updated_at: Int,
   )
 }
 
@@ -51,7 +52,14 @@ fn api(
 ) -> Result(#(String, Bool), ApiError)
 
 @external(erlang, "kanbeam_github", "issue")
-fn issue(raw: String) -> Result(String, Nil)
+fn issue(raw: String, minimum: Int) -> Result(String, Int)
+
+@external(erlang, "kanbeam_github", "confirm_issue")
+fn confirm_issue(
+  public: String,
+  written: String,
+  id: Int,
+) -> Result(String, Int)
 
 @external(erlang, "kanbeam_github", "issue_page")
 fn issue_page(raw: String) -> Result(List(String), Nil)
@@ -142,7 +150,12 @@ fn job_decoder() {
       None,
       decode.optional(decode.string),
     )
-    decode.success(#(mode, page, since))
+    use updated <- decode.optional_field(
+      "issue_updated_at",
+      None,
+      decode.optional(decode.int),
+    )
+    decode.success(#(mode, page, since, option.unwrap(updated, 0)))
   }
   use id <- decode.field("id", decode.int)
   use lease <- decode.field("lease_token", decode.string)
@@ -163,6 +176,7 @@ fn job_decoder() {
     params.0,
     params.1,
     params.2,
+    params.3,
   ))
 }
 
@@ -187,6 +201,11 @@ fn signal(value: Result(String, storage.Failure)) {
 fn save_result(db: pog.Connection, job: Job, value: Result(Nil, ApiError)) {
   let #(state, error, wait) = case value {
     Ok(_) -> #("done", "", 0)
+    Error(#(425, 0)) -> #(
+      "retry",
+      "A API do GitHub ainda retornou uma versão anterior da issue.",
+      0,
+    )
     Error(#(code, retry)) -> {
       let status = case code, retry {
         451, _ -> "blocked"
@@ -272,7 +291,8 @@ fn run(db: pog.Connection, job: Job, name: String) -> Result(Nil, ApiError) {
 
 fn read_issue(job: Job, name: String, number: String) {
   use response <- result.try(github(job, name, "GET", "/issues/" <> number, ""))
-  issue(response.0) |> result.replace_error(#(404, 0))
+  issue(response.0, job.issue_updated_at)
+  |> result.map_error(fn(code) { #(code, 0) })
 }
 
 fn apply_issue(db: pog.Connection, job: Job, payload: String, mode: String) {
@@ -397,6 +417,19 @@ fn ensure_label(
   }
 }
 
+fn complete_push(db, job, payload, context, reconcile) {
+  storage.scalar(
+    db,
+    "select github_complete_push($1::bigint,$2,$3::text::jsonb,$4::text::jsonb,$5)",
+    list.append(job_params(job), [
+      pog.text(payload),
+      pog.text(context),
+      pog.bool(reconcile),
+    ]),
+  )
+  |> signal
+}
+
 fn push(db: pog.Connection, job: Job, name: String) {
   case
     storage.scalar(
@@ -424,22 +457,27 @@ fn push(db: pog.Connection, job: Job, name: String) {
             push_changes(context, remote) |> result.replace_error(#(422, 0)),
           )
           case update.0 {
-            "same" -> apply_issue(db, job, remote, "push_ack")
-            "conflict" -> apply_issue(db, job, remote, "conflict")
+            "same" | "conflict" ->
+              complete_push(db, job, remote, context, update.0 == "conflict")
             _ -> {
               use _ <- result.try(
                 list.try_each(update.2, ensure_label(db, job, name, _)),
               )
-              use _ <- result.try(write(
+              let endpoint = "/issues/" <> number
+              use written <- result.try(write(
                 db,
                 job,
                 name,
                 "PATCH",
-                "/issues/" <> number,
+                endpoint,
                 update.1,
               ))
-              use confirmed <- result.try(read_issue(job, name, number))
-              apply_issue(db, job, confirmed, "push_ack")
+              use public <- result.try(github(job, name, "GET", endpoint, ""))
+              use confirmed <- result.try(
+                confirm_issue(public.0, written.0, binding.1)
+                |> result.map_error(fn(code) { #(code, 0) }),
+              )
+              complete_push(db, job, confirmed, context, update.0 == "merge")
             }
           }
         }

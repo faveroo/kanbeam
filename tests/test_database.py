@@ -140,12 +140,13 @@ class BoardCommands(unittest.TestCase):
         self.db.execute("DELETE FROM accounts WHERE id=ANY(%s)", ([self.owner, self.viewer, self.stranger],))
         self.db.commit()
 
-    def test_labels_are_case_insensitive_and_board_scoped(self):
-        def label(action, arguments, version=1, user=None, board=None):
-            return self.scalar("SELECT board_label_command(%s,%s,%s,%s,%s,%s)",
-                               user or self.owner, board or self.board, version,
-                               uuid4().hex, action, Jsonb(arguments))
+    def label_command(self, action, arguments, version=1, user=None, board=None):
+        return self.scalar("SELECT board_label_command(%s,%s,%s,%s,%s,%s)",
+                           user or self.owner, board or self.board, version,
+                           uuid4().hex, action, Jsonb(arguments))
 
+    def test_labels_are_case_insensitive_and_board_scoped(self):
+        label = self.label_command
         self.assertEqual(label("label.create", {"title": " Bug ", "color": "#A0BCDE"}), 2)
         bug = self.scalar("SELECT id FROM labels WHERE board_id=%s AND name='Bug'", self.board)
         with self.assertRaises(psycopg.errors.UniqueViolation), self.db.transaction():
@@ -292,6 +293,7 @@ class BoardCommands(unittest.TestCase):
         version = self.scalar("SELECT version FROM boards WHERE id=%s", self.board)
         self.command("task.archive", {"item": item}, version)
         self.assertEqual(self.scalar("SELECT count(*) FROM integration_outbox WHERE kind='push'"), 0)
+
         self.db.execute("UPDATE tasks SET archived_at='2022-01-01' WHERE id=%s", (item,))
         self.assertTrue(self.github_delivery("reopened-delivery"))
         reopened = self.github_claim("issue")
@@ -306,6 +308,14 @@ class BoardCommands(unittest.TestCase):
         self.assertEqual(self.scalar("SELECT lane_id FROM tasks WHERE id=%s", item), self.lanes[1])
         self.assertEqual(self.scalar("SELECT count(*) FROM tasks WHERE board_id=%s", self.board), 1)
         self.assertEqual(self.scalar("SELECT count(*) FROM integration_outbox WHERE kind='push'"), 0)
+
+    def test_github_pending_issue_keeps_the_newest_webhook_version(self):
+        self.github_setup()
+        self.assertTrue(self.github_delivery("newer-close", {"issue_updated_at": 1704067202}))
+        self.assertTrue(self.github_delivery("older-open", {"issue_updated_at": 1704067201, "opened": True}))
+        job = self.github_claim("issue")
+        self.assertEqual(job["data"]["issue_updated_at"], 1704067202)
+        self.assertTrue(job["data"]["opened"])
 
     def test_github_local_move_commits_outbox_and_retries_failures(self):
         integration = self.github_setup()
@@ -338,6 +348,37 @@ class BoardCommands(unittest.TestCase):
         self.assertEqual(self.scalar("SELECT remote->>'state' FROM task_external_links WHERE task_id=%s", item), "closed")
         self.github_command("github.pause", {"integration": integration})
         self.assertFalse(self.github_delivery("while-paused"))
+
+    def test_github_push_ack_merges_remote_labels_and_preserves_newer_local_edits(self):
+        self.github_setup()
+        self.github_delivery("new-issue", {"opened": True})
+        inbound = self.github_claim("issue")
+        item = self.github_issue(inbound, "open", "2024-01-01T00:00:00Z", labels=[
+            dict(id=91, name="bug", color="ff0000"),
+            dict(id=92, name="accessibility", color="ff0000"),
+        ])
+        self.github_result(inbound)
+        bug = self.scalar("SELECT id FROM labels WHERE board_id=%s AND name='bug'", self.board)
+        version = self.scalar("SELECT version FROM boards WHERE id=%s", self.board)
+        version = self.label_command("task.label_remove", {"item": item, "label": bug}, version)
+        push = self.github_claim("push")
+        context = self.scalar("SELECT github_push_context(%s,%s)", push["id"], push["lease_token"])
+        version = self.label_command("label.create", {"title": "team", "color": "#112233"}, version)
+        team = self.scalar("SELECT id FROM labels WHERE board_id=%s AND name='team'", self.board)
+        self.label_command("task.label_add", {"item": item, "label": team}, version)
+
+        public = dict(id=123456, number=45, updated_at="2024-01-01T00:00:01Z", state="open",
+                      labels=[dict(id=93, name="documentation", color="ff0000")])
+        self.assertEqual(self.scalar("SELECT github_complete_push(%s,%s,%s,%s::jsonb,false)",
+                                     push["id"], push["lease_token"], Jsonb(public), context), self.board)
+        self.github_result(push)
+        self.assertEqual(self.scalar("SELECT array_agg(l.name ORDER BY l.name) FROM task_labels tl "
+                                     "JOIN labels l ON l.id=tl.label_id WHERE tl.task_id=%s", item),
+                         ["documentation", "team"])
+        pending = self.github_claim("push")
+        followup = json.loads(self.scalar("SELECT github_push_context(%s,%s)", pending["id"], pending["lease_token"]))
+        self.assertEqual(followup["baseline"]["labels"], ["documentation"])
+        self.assertEqual(followup["desired"]["labels"], ["documentation", "team"])
 
     def test_github_explicit_creation_reuses_original_task_after_lost_response(self):
         integration = self.github_setup()

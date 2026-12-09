@@ -1,5 +1,5 @@
 -module(kanbeam_github).
--export([signature/3, webhook/2, repository/3, api/7, issue/1, issue_page/1,
+-export([signature/3, webhook/2, repository/3, api/7, issue/2, issue_page/1, confirm_issue/3,
          push_changes/2, create_payload/2, issue_number/1, find_created/2, label_page/1,
          personal_enabled/0, set_up/5, authorize/3, personal_signature/4]).
 
@@ -8,7 +8,7 @@ signature(Secret, Body, Submitted) ->
     byte_size(Secret) > 0 andalso byte_size(Submitted) =:= byte_size(Expected) andalso
         crypto:hash_equals(Expected, Submitted).
 
-%% Keep issue text out of the webhook queue. Workers fetch current data with scoped credentials.
+%% Keep issue text out of the webhook queue. Workers read the public API.
 webhook(Event, Body) ->
     try event(Event, json:decode(Body))
     catch _:_ -> {error, nil}
@@ -22,10 +22,15 @@ event(<<"issues">>, #{<<"action">> := Action, <<"installation">> := #{<<"id">> :
     case lists:member(Action, Accepted) andalso not maps:is_key(<<"pull_request">>, Payload) of
         false -> {error, nil};
         true ->
+            Timestamp = maps:get(<<"updated_at">>, Payload, null),
+            Version = case issue_timestamp(Timestamp) of
+                {ok, Seconds} -> #{<<"issue_updated_at">> => Seconds};
+                error -> #{}
+            end,
             Extra = case Action of
-                <<"opened">> -> #{<<"opened">> => true};
-                <<"reopened">> -> #{<<"reopened_at">> => maps:get(<<"updated_at">>, Payload, null)};
-                _ -> #{}
+                <<"opened">> -> Version#{<<"opened">> => true};
+                <<"reopened">> -> Version#{<<"reopened_at">> => Timestamp};
+                _ -> Version
             end,
             delivery(<<"issue">>, Installation, Repository, Number, Issue, Extra)
     end;
@@ -277,7 +282,8 @@ request(Method, Path, Token, Body) ->
         {ok, _} = application:ensure_all_started(ssl),
         Common = [{"accept", "application/vnd.github+json"}, {"user-agent", "Kanbeam-GitHub-App"},
             {"x-github-api-version", "2026-03-10"}],
-        Headers = case Token of <<>> -> Common; _ -> [{"authorization", "Bearer " ++ binary_to_list(Token)} | Common] end,
+        Auth = case Token of <<>> -> Common; _ -> [{"authorization", "Bearer " ++ binary_to_list(Token)} | Common] end,
+        Headers = case Method of get -> [{"cache-control", "no-cache"} | Auth]; _ -> Auth end,
         Url = "https://api.github.com" ++ binary_to_list(Path),
         Payload = case Method of get -> {Url, Headers}; _ -> {Url, Headers, "application/json", Body} end,
         SSL = [{verify, verify_peer},{cacerts, public_key:cacerts_get()},
@@ -318,12 +324,49 @@ integer_header(Key, Headers) ->
         _ -> 0
     end.
 
-issue(Body) ->
+issue_timestamp(Timestamp) when is_binary(Timestamp) ->
+    try {ok, calendar:rfc3339_to_system_time(binary_to_list(Timestamp))}
+    catch _:_ -> error
+    end;
+issue_timestamp(_) -> error.
+
+issue(Body, Minimum) ->
     try normalize_issue(json:decode(Body)) of
-        skip -> {error, nil};
-        Value -> {ok, json_text(Value)}
-    catch _:_ -> {error, nil}
+        skip -> {error, 404};
+        Value when Minimum =:= 0 -> {ok, json_text(Value)};
+        #{<<"updated_at">> := Updated} = Value ->
+            case issue_timestamp(Updated) of
+                {ok, Seconds} when Seconds >= Minimum -> {ok, json_text(Value)};
+                {ok, _} -> {error, 425};
+                error -> {error, 502}
+            end
+    catch _:_ -> {error, 404}
     end.
+
+confirm_issue(Body, Written, Id) ->
+    try
+        #{<<"id">> := Id, <<"updated_at">> := Version, <<"labels">> := WrittenLabels} = json:decode(Written),
+        {ok, Minimum} = issue_timestamp(Version),
+        case issue(Body, Minimum) of
+            {ok, Public} ->
+                case json:decode(Public) of
+                    #{<<"id">> := Id, <<"updated_at">> := Updated, <<"labels">> := PublicLabels} ->
+                        case issue_timestamp(Updated) of
+                            {ok, Minimum} ->
+                                case label_ids(PublicLabels) =:= label_ids(WrittenLabels) of
+                                    true -> {ok, Public};
+                                    false -> {error, 425}
+                                end;
+                            {ok, _} -> {ok, Public}
+                        end;
+                    _ -> {error, 409}
+                end;
+            Error -> Error
+        end
+    catch _:_ -> {error, 502}
+    end.
+
+label_ids(Labels) -> lists:sort([Id || #{<<"id">> := Id} <- Labels]).
 
 issue_page(Body) ->
     try
@@ -386,29 +429,50 @@ find_created(Body, Marker) ->
 push_changes(Context, Live) ->
     try
         #{<<"desired">> := DesiredRaw, <<"baseline">> := BaselineRaw, <<"labels">> := LocalLabels} = json:decode(Context),
-        Desired = sort_labels(DesiredRaw),
-        Baseline = sort_labels(BaselineRaw),
+        Desired = maps:remove(<<"labels">>, DesiredRaw),
+        Baseline = maps:remove(<<"labels">>, BaselineRaw),
         Remote = json:decode(Live),
-        RemoteLabels = lists:sort([maps:get(<<"name">>, L) || L <- maps:get(<<"labels">>, Remote)]),
-        Current = maps:with(maps:keys(Desired),Remote#{<<"labels">> => RemoteLabels}),
-        case {Current =:= Desired, Current =:= Baseline} of
-            {true,_} -> {ok, {<<"same">>, <<>>, []}};
-            {false,false} -> {ok, {<<"conflict">>, <<>>, []}};
-            {false,true} ->
-                Changes = maps:filter(fun(K,V) -> maps:get(K, Current, null) =/= V end, Desired),
-                ToCreate = [{maps:get(<<"name">>, L),json_text(L)} || L <- LocalLabels,
-                    maps:is_key(<<"labels">>, Changes), not lists:member(maps:get(<<"name">>,L),RemoteLabels)],
+        Current = maps:with(maps:keys(Desired), Remote),
+        Conflict = Current =/= Desired andalso Current =/= Baseline,
+        Fields = case Conflict of
+            true -> #{};
+            false -> maps:filter(fun(K,V) -> maps:get(K, Current, null) =/= V end, Desired)
+        end,
+        {Changes, ToCreate} = merge_labels(DesiredRaw, BaselineRaw, Remote, LocalLabels, Fields),
+        case {map_size(Changes), Conflict} of
+            {0, false} -> {ok, {<<"same">>, <<>>, []}};
+            {0, true} -> {ok, {<<"conflict">>, <<>>, []}};
+            _ ->
                 Patch = case {maps:find(<<"body">>,Changes),maps:get(<<"marker">>,Remote,null)} of
                     {{ok,Text},Marker} when is_binary(Marker) -> Changes#{<<"body">> => marked(Text,Marker)};
                     _ -> Changes
                 end,
-                {ok, {<<"push">>, json_text(Patch), ToCreate}}
+                Mode = case Conflict of true -> <<"merge">>; false -> <<"push">> end,
+                {ok, {Mode, json_text(Patch), ToCreate}}
         end
     catch _:_ -> {error, nil}
     end.
 
-sort_labels(#{<<"labels">> := Names} = Fields) -> Fields#{<<"labels">> => lists:sort(Names)};
-sort_labels(Fields) -> Fields.
+merge_labels(#{<<"labels">> := Desired}, Baseline, Remote, LocalLabels, Fields) ->
+    Wanted = label_set(Desired),
+    Before = label_set(maps:get(<<"labels">>, Baseline, [])),
+    Live = label_set([Name || #{<<"name">> := Name} <- maps:get(<<"labels">>, Remote)]),
+    Added = maps:without(maps:keys(Before), Wanted),
+    Removed = maps:without(maps:keys(Wanted), Before),
+    Final = maps:merge(Added, maps:without(maps:keys(Removed), Live)),
+    case Final =:= Live of
+        true -> {Fields, []};
+        false ->
+            Missing = maps:without(maps:keys(Live), Added),
+            ToCreate = [{Name,json_text(L)} || #{<<"name">> := Name} = L <- LocalLabels,
+                maps:is_key(label_key(Name), Missing)],
+            {Fields#{<<"labels">> => lists:sort(maps:values(Final))}, ToCreate}
+    end;
+merge_labels(_, _, _, _, Fields) -> {Fields, []}.
+
+label_set(Names) -> maps:from_list([{label_key(Name), Name} || Name <- Names]).
+
+label_key(Name) -> string:lowercase(unicode:characters_to_nfc_list(Name)).
 
 create_payload(Context, Marker) ->
     #{<<"title">> := Title, <<"body">> := Body} = json:decode(Context),
