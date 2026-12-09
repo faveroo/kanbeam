@@ -7,6 +7,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
+import gleam/string
 import gleam/uri
 import kanbeam/beam/rooms
 import kanbeam/github_account
@@ -314,16 +315,29 @@ fn scan_path(page: Int, since: Option(String)) {
 }
 
 fn scan(db: pog.Connection, job: Job, name: String) {
-  use response <- result.try(github(
-    job,
-    name,
-    "GET",
-    scan_path(job.page, job.since),
-    "",
-  ))
+  let path = case job.mode {
+    "preview" -> "/issues?state=all&per_page=25&sort=updated&direction=desc"
+    _ -> scan_path(job.page, job.since)
+  }
+  use response <- result.try(github(job, name, "GET", path, ""))
   use issues <- result.try(
     issue_page(response.0) |> result.replace_error(#(502, 0)),
   )
+  case job.mode {
+    "preview" ->
+      storage.scalar(
+        db,
+        "select github_save_triage_preview($1::bigint,$2,$3::text::jsonb)",
+        list.append(job_params(job), [
+          pog.text("[" <> string.join(issues, ",") <> "]"),
+        ]),
+      )
+      |> signal
+    _ -> apply_scan(db, job, issues, response.1)
+  }
+}
+
+fn apply_scan(db: pog.Connection, job: Job, issues: List(String), more: Bool) {
   use _ <- result.try(
     list.try_each(issues, fn(payload) {
       apply_issue(db, job, payload, job.mode)
@@ -332,7 +346,7 @@ fn scan(db: pog.Connection, job: Job, name: String) {
   database(
     db,
     "select github_scan_advance($1::bigint,$2,$3)",
-    list.append(job_params(job), [pog.bool(response.1)]),
+    list.append(job_params(job), [pog.bool(more)]),
   )
 }
 

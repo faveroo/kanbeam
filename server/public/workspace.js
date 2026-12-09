@@ -20,6 +20,7 @@ let nextArchive;
 let editingCard;
 let labelBusy = false;
 let githubAccountRequest = 0;
+let githubSettingsRequest = 0;
 
 const boardApi = () => "/api/boards/" + board().dataset.id;
 function boardFilters() {
@@ -357,15 +358,93 @@ async function restoreTask(button) {
   } finally { button.disabled = false; }
 }
 
-async function githubSettings() {
+function renderTriagePreview(root, entry) {
+  root.replaceChildren();
+  if (entry.triage_pending) {
+    root.append(element("p","muted","Consultando as issues recentes no GitHub…"));
+  } else if (entry.triage_preview) {
+    const items = entry.triage_preview.items;
+    root.append(element("p","muted",items.length
+      ? "Prévia das issues recentes · " + new Date(entry.triage_preview.created_at).toLocaleString("pt-BR")
+      : "A consulta não encontrou issues recentes."));
+    const states = {linked:"Já vinculada",detached:"Desvinculada",excluded:"Fora das regras"};
+    const list = element("ul","triage-preview-list");
+    for (const item of items) {
+      const row = element("li");
+      row.append(element("strong","","#" + item.number + " " + item.title),
+        element("small","muted",states[item.state] || "Entraria em " + item.lane));
+      list.append(row);
+    }
+    root.append(list);
+  } else if (entry.triage_preview_failed) {
+    root.append(element("p","muted","A prévia falhou. Confira as falhas de sincronização."));
+  }
+}
+
+function githubTriage(entry) {
+  const group = element("details","github-triage");
+  group.append(element("summary","","Triagem de issues"));
+  const save = (action,label,fields = []) => githubForm("github.triage_" + action,label,
+    [hiddenField("integration",entry.id),...fields]);
+  group.append(save("settings","Salvar critério de entrada",[
+    githubSelect("only_matching","Issues que podem entrar",[
+      ["false","Todas as issues"],["true","Somente issues com regras correspondentes"]
+    ],String(entry.triage_only_matching))
+  ]));
+  if (entry.triage_rules.length) {
+    const rules = element("ol","triage-rules");
+    for (const rule of entry.triage_rules) {
+      const row = element("li");
+      const lane = $$(".lane").find(item => item.dataset.lane === rule.lane);
+      const name = lane ? $("h2",lane).textContent : "Coluna indisponível";
+      row.append(element("span","",rule.label + " → " + name),
+        save("remove","Remover regra",[hiddenField("rule",rule.id)]));
+      rules.append(row);
+    }
+    group.append(rules);
+  }
+  const lanes = $$(".lane").filter(lane => lane.dataset.completes === "false" && !entry.done.includes(lane.dataset.lane))
+    .map(lane => [lane.dataset.lane,$("h2",lane).textContent]);
+  if (lanes.length) {
+    group.append(save("rule","Salvar regra",[
+      githubAccountInput("Etiqueta exata no GitHub",{name:"label",maxLength:50,required:true}),
+      githubSelect("lane","Coluna de destino",lanes)
+    ]));
+  }
+  if (entry.status === "active") group.append(save("preview","Prévia das 25 mais recentes"));
+  const preview = element("div","triage-preview");
+  preview.dataset.triagePreview = entry.id;
+  preview.setAttribute("aria-live","polite");
+  renderTriagePreview(preview,entry);
+  group.append(preview);
+  return group;
+}
+
+function pollGithubPreviews(dialog, request) {
+  setTimeout(async () => {
+    if (!dialog.open || request !== githubSettingsRequest) return;
+    try {
+      const data = await readPage("/github","");
+      if (!data || !dialog.open || request !== githubSettingsRequest) return;
+      for (const root of $$("[data-triage-preview]",dialog)) {
+        const entry = data.integrations.find(item => item.id === root.dataset.triagePreview);
+        if (entry) renderTriagePreview(root,entry);
+      }
+      if (data.integrations.some(entry => entry.triage_pending)) pollGithubPreviews(dialog,request);
+    } catch (error) { $("#github-settings-status").textContent = error.message; }
+  },2000);
+}
+
+async function githubSettings(expanded = "") {
   const dialog = $("#github-settings");
+  const request = ++githubSettingsRequest;
   const root = $("#github-settings-content");
   const status = $("#github-settings-status");
   status.textContent = "Carregando…";
   root.replaceChildren();
   try {
     const data = await readPage("/github","");
-    if (!data || !dialog.open) return;
+    if (!data || !dialog.open || request !== githubSettingsRequest) return;
     status.textContent = data.configured
       ? "Disponível para repositórios públicos autorizados para sua conta."
       : "A implantação precisa configurar um GitHub App para sincronizar.";
@@ -384,13 +463,21 @@ async function githubSettings() {
     }
     for (const entry of data.integrations) {
       const group = element("details","github-settings-group");
+      group.open = entry.id === expanded;
       const heading = element("summary");
       heading.append(element("strong","",entry.name),
         element("small","muted",githubStatus[entry.status]));
       group.append(heading);
+      group.append(element("p","muted", entry.linked_count
+        ? entry.linked_count + (entry.linked_count === 1 ? " issue vinculada ao quadro." : " issues vinculadas ao quadro.")
+        : entry.status === "active" ? "Acesso confirmado. Faça uma prévia ou importe a primeira issue."
+          : "A verificação de acesso libera a importação de issues."));
       group.append(githubForm("github.configure","Salvar configuração",[
         hiddenField("integration",entry.id),...githubFields(entry)
       ]));
+      const triage = githubTriage(entry);
+      triage.open = entry.id === expanded;
+      group.append(triage);
       const controls = element("div","github-actions");
       if (entry.status === "active") {
         controls.append(githubForm("github.import","Importar issues", [hiddenField("integration",entry.id)]));
@@ -416,6 +503,8 @@ async function githubSettings() {
       }
       root.append(failures);
     }
+    for (const form of $$("form",root)) form.dataset.version = String(data.version);
+    if (data.integrations.some(entry => entry.triage_pending)) pollGithubPreviews(dialog,request);
   } catch (error) { status.textContent = error.message; }
 }
 
@@ -462,14 +551,26 @@ async function githubAccount(message = "") {
     status.textContent = message || (data.enabled ? "" : "O GitHub pessoal está indisponível nesta implantação.");
     if (data.enabled) {
       const create = element("a", "", "Criar GitHub App");
-      create.href = "https://github.com/settings/apps/new";
+      const registration = new URL("https://github.com/settings/apps/new");
+      registration.searchParams.set("issues","write");
+      registration.searchParams.set("public","false");
+      registration.searchParams.set("webhook_active","true");
+      if (data.webhook.startsWith("https://")) registration.searchParams.set("webhook_url",data.webhook);
+      for (const event of ["issues","label","repository"]) registration.searchParams.append("events[]",event);
+      create.href = registration.href;
       create.target = "_blank";
       create.rel = "noopener noreferrer";
       root.append(githubAccountInput("URL do webhook", {value:data.webhook, readOnly:true}));
       if (!data.webhook.startsWith("https://")) {
         root.append(element("p", "muted", "Para receber eventos do GitHub, configure uma URL pública HTTPS para o webhook."));
       }
-      root.append(element("p", "muted", "Conceda escrita em Issues, assine Issues, Label e Repository e instale o App nos repositórios públicos que deseja usar."), create);
+      const steps = element("ol","github-setup-steps");
+      const register = element("li");
+      register.append(create," e configure o secret do webhook no GitHub.");
+      steps.append(register,
+        element("li","","Instale o App nos repositórios públicos desejados e gere uma chave privada."),
+        element("li","","Informe os dados da instalação abaixo. Depois, conecte o repositório em Opções → Integrações do quadro."));
+      root.append(steps);
       const setup = element("details", "github-settings-group");
       setup.open = !data.installation;
       setup.append(element("summary", "", data.installation ? "Atualizar credenciais do App" : "Vincular GitHub App"),
@@ -888,6 +989,9 @@ document.addEventListener("submit", async event => {
       $("#recovery").showModal();
     } else if (result.next || action === "board.delete") {
       location.assign(result.next || "/");
+    } else if (action.startsWith("github.triage_")) {
+      desiredVersion = Math.max(desiredVersion,result.version);
+      await githubSettings(data.get("integration"));
     } else if (taskExtra) {
       const dialog = $("#task");
       if (dialog.open && editingCard?.dataset.card === data.get("item")) {

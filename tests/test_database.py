@@ -322,6 +322,55 @@ class BoardCommands(unittest.TestCase):
         self.assertEqual(job["data"]["issue_updated_at"], 1704067202)
         self.assertTrue(job["data"]["opened"])
 
+    def test_github_triage_previews_and_routes_only_new_matching_cards(self):
+        integration = self.github_setup()
+
+        def triage(kind, **fields):
+            version = self.scalar("SELECT version FROM boards WHERE id=%s", self.board)
+            return self.scalar("SELECT board_github_triage_command(%s,%s,%s,%s,%s,%s)", self.owner,
+                               self.board, version, uuid4().hex, "github.triage_" + kind,
+                               Jsonb(dict(integration=integration, **fields)))
+
+        triage("rule", label="Bug", lane=self.lanes[1])
+        self.github_delivery("ordinary-update")
+        ordinary = self.github_claim("issue")
+        payload = dict(id=123456, number=45, updated_at="2025-01-01T00:00:00Z", state="open", labels=[])
+        self.assertEqual(self.scalar("SELECT github_apply_issue(%s,%s,%s,'issue')",
+                                     ordinary["id"], ordinary["lease_token"], Jsonb(payload)), "")
+        self.github_result(ordinary)
+        triage("settings", only_matching=True)
+        triage("preview")
+        preview = self.github_claim("scan")
+        bug = dict(id=91, name="bug", color="ff0000", description="Defect")
+        self.scalar("SELECT github_save_triage_preview(%s,%s,%s)", preview["id"], preview["lease_token"],
+                    Jsonb([dict(id=123456, number=45, title="Match", state="open", labels=[bug]),
+                           dict(id=765432, number=25, title="Skip", state="open", labels=[])]))
+        settings = json.loads(self.scalar("SELECT github_board_settings(%s,%s)", self.owner, self.board))
+        self.assertEqual([i["state"] for i in settings["integrations"][0]["triage_preview"]["items"]],
+                         ["admitted", "excluded"])
+        self.assertEqual(self.scalar("SELECT count(*) FROM tasks WHERE board_id=%s", self.board), 0)
+        self.github_result(preview)
+
+        self.github_delivery("missing-label")
+        unmatched = self.github_claim("issue")
+        self.assertEqual(self.scalar("SELECT github_apply_issue(%s,%s,%s,'issue')",
+                                     unmatched["id"], unmatched["lease_token"], Jsonb(payload)), "")
+        self.github_result(unmatched)
+
+        self.github_delivery("added-label")
+        new = self.github_claim("issue")
+        item = self.github_issue(new, "open", "2025-01-02T00:00:00Z", labels=[bug])
+        self.github_result(new)
+        self.assertEqual(self.scalar("SELECT lane_id FROM tasks WHERE id=%s", item), self.lanes[1])
+        self.assertTrue(self.scalar("SELECT task_matches_workspace(t,%s) FROM tasks t WHERE id=%s",
+                                    Jsonb({"q": "example/public#45"}), item))
+
+        self.github_delivery("removed-label")
+        update = self.github_claim("issue")
+        self.assertEqual(self.github_issue(update, "open", "2025-01-03T00:00:00Z", title="Still linked"), item)
+        self.github_result(update)
+        self.assertEqual(self.scalar("SELECT title FROM tasks WHERE id=%s", item), "Still linked")
+
     def test_github_local_move_commits_outbox_and_retries_failures(self):
         integration = self.github_setup()
         self.github_delivery("new-issue", {"opened": True})

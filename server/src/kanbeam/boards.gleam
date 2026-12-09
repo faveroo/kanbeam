@@ -245,6 +245,11 @@ pub fn command(db: pog.Connection, user: String, id: String, fields: Fields) {
           | "github.create_issue"
           | "github.retry" ->
             "select board_github_command($1,$2,$3,$4,$5,$6::text::jsonb)"
+          "github.triage_rule"
+          | "github.triage_remove"
+          | "github.triage_settings"
+          | "github.triage_preview" ->
+            "select board_github_triage_command($1,$2,$3,$4,$5,$6::text::jsonb)"
           "lane.flow"
           | "task.comment"
           | "checklist.add"
