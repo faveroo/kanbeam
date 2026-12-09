@@ -132,8 +132,21 @@ fn labels(b: Board) {
 }
 
 fn label_filter(b: Board) {
-  c.dialog("label-filter", "Filtrar por etiquetas", [
+  c.dialog("label-filter", "Filtrar tarefas", [
     h.form([a.id("label-filter-form")], [
+      h.div([a.class("pair")], [
+        c.choice("Responsável", "assignee", [
+          c.option("", "Todos"),
+          c.option("unassigned", "Sem responsável"),
+          ..list.map(b.members, fn(m) { c.option(m.id, m.name) })
+        ]),
+        c.choice("Prioridade", "priority", [
+          c.option("", "Todas"),
+          c.option("high", "Alta"),
+          c.option("medium", "Média"),
+          c.option("low", "Baixa"),
+        ]),
+      ]),
       c.input("Pesquisar etiquetas", "q", "search", "", [
         c.attr("data-label-search", ""),
       ]),
@@ -239,9 +252,26 @@ fn tasks(b: Board) {
             ..people
           ]),
         ]),
+        h.div([a.class("pair")], [
+          c.input("Prazo", "due_date", "date", "", []),
+          c.input("Motivo do bloqueio", "blocked_reason", "text", "", [
+            c.attr("maxlength", "300"),
+          ]),
+        ]),
       ],
       "Salvar tarefa",
     ),
+    h.section(
+      [a.id("task-conflict"), a.class("task-conflict"), a.hidden(True)],
+      [],
+    ),
+    h.div([a.id("task-share"), a.class("task-share"), a.hidden(True)], [
+      h.a([a.id("task-link"), a.class("quiet")], [text("Link da tarefa")]),
+      h.button(
+        [a.type_("button"), a.class("quiet"), c.attr("data-copy-task", "")],
+        [text("Copiar link")],
+      ),
+    ]),
     h.details([a.class("task-labels"), a.hidden(True)], [
       h.summary([], [text("Etiquetas da tarefa")]),
       c.input("Pesquisar etiquetas", "q", "search", "", [
@@ -273,7 +303,7 @@ fn tasks(b: Board) {
       True -> none()
       False ->
         h.div([a.class("existing-task")], [
-          h.details([], [
+          h.details([a.id("task-move")], [
             h.summary([], [text("Mover tarefa")]),
             command(
               b,
@@ -282,10 +312,15 @@ fn tasks(b: Board) {
                 c.hidden("item", ""),
                 h.div([a.class("pair")], [
                   c.choice("Coluna de destino", "lane", lanes),
-                  c.input("Posição (1 em diante)", "place", "number", "1", [
-                    a.required(True),
-                    c.attr("min", "1"),
+                  c.choice("Onde inserir", "placement", [
+                    c.option("exact", "Posição exata"),
+                    c.option("top", "Início da coluna"),
+                    c.option("bottom", "Fim da coluna"),
                   ]),
+                ]),
+                c.input("Posição (1 em diante)", "place", "number", "1", [
+                  a.required(True),
+                  c.attr("min", "1"),
                 ]),
               ],
               "Mover",
@@ -295,6 +330,17 @@ fn tasks(b: Board) {
           remove(b, "task.delete", "Excluir tarefa"),
         ])
     },
+    h.div([a.id("task-collaboration"), a.hidden(True)], [
+      h.p([a.id("task-extra-status"), c.attr("role", "status")], []),
+      h.details([a.id("task-checklist")], [
+        h.summary([a.id("task-checklist-title")], [text("Checklist")]),
+        h.div([a.id("task-checklist-content")], []),
+      ]),
+      h.details([a.id("task-comments")], [
+        h.summary([], [text("Comentários")]),
+        h.div([a.id("task-comments-content")], []),
+      ]),
+    ]),
   ])
 }
 
@@ -361,6 +407,15 @@ fn activity(kind: String) {
     "task.delete" -> "excluiu a tarefa"
     "task.archive" -> "arquivou a tarefa"
     "task.restore" -> "restaurou a tarefa"
+    "task.comment" -> "comentou na tarefa"
+    "checklist.add"
+    | "checklist.toggle"
+    | "checklist.edit"
+    | "checklist.remove"
+    | "checklist.apply"
+    | "checklist.template_save" -> "atualizou a checklist de"
+    "checklist.template_delete" -> "removeu o modelo"
+    "lane.flow" -> "ajustou os limites da coluna"
     "task.auto_archive" -> "arquivou automaticamente"
     "label.create" -> "criou a etiqueta"
     "label.edit" -> "editou a etiqueta"
@@ -510,6 +565,32 @@ pub fn board(b: Board) {
                 ]),
               ],
               "Mover coluna",
+            ),
+            command(
+              b,
+              "lane.flow",
+              [
+                c.hidden("item", ""),
+                h.div([a.class("pair")], [
+                  c.input("Limite de tarefas ativas", "limit", "number", "", [
+                    c.attr("min", "1"),
+                    c.attr("max", "100000"),
+                    c.attr("placeholder", "Sem limite"),
+                  ]),
+                  c.input(
+                    "Sinalizar tarefa parada após dias",
+                    "days",
+                    "number",
+                    "",
+                    [
+                      c.attr("min", "1"),
+                      c.attr("max", "365"),
+                      c.attr("placeholder", "Desativado"),
+                    ],
+                  ),
+                ]),
+              ],
+              "Salvar limites",
             ),
             case b.role == "owner" {
               True ->

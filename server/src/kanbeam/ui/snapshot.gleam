@@ -15,6 +15,12 @@ pub type Card {
     labels: List(String),
     github: Option(ExternalIssue),
     github_request: Option(String),
+    due_date: Option(String),
+    completed: Option(String),
+    blocked_reason: Option(String),
+    stagnant: Bool,
+    checklist_total: Int,
+    checklist_done: Int,
   )
 }
 
@@ -30,6 +36,9 @@ pub type Lane {
     total: Int,
     next: Option(Int),
     completes: Bool,
+    matched: Int,
+    work_limit: Option(Int),
+    stagnant_days: Option(Int),
   )
 }
 
@@ -70,6 +79,12 @@ fn card() {
   use labels <- d.field("labels", d.list(d.string))
   use github <- d.field("github", d.optional(external_issue()))
   use github_request <- d.field("github_request", d.optional(d.string))
+  use due_date <- d.field("due_date", d.optional(d.string))
+  use completed <- d.field("completed", d.optional(d.string))
+  use blocked_reason <- d.field("blocked_reason", d.optional(d.string))
+  use stagnant <- d.field("stagnant", d.bool)
+  use checklist_total <- d.field("checklist_total", d.int)
+  use checklist_done <- d.field("checklist_done", d.int)
   d.success(Card(
     id,
     title,
@@ -80,6 +95,12 @@ fn card() {
     labels,
     github,
     github_request,
+    due_date,
+    completed,
+    blocked_reason,
+    stagnant,
+    checklist_total,
+    checklist_done,
   ))
 }
 
@@ -97,7 +118,20 @@ fn lane() {
   use total <- d.field("total", d.int)
   use next <- d.field("next", d.optional(d.int))
   use completes <- d.field("completes", d.bool)
-  d.success(Lane(id, title, tasks, total, next, completes))
+  use matched <- d.field("matched", d.int)
+  use work_limit <- d.field("work_limit", d.optional(d.int))
+  use stagnant_days <- d.field("stagnant_days", d.optional(d.int))
+  d.success(Lane(
+    id,
+    title,
+    tasks,
+    total,
+    next,
+    completes,
+    matched,
+    work_limit,
+    stagnant_days,
+  ))
 }
 
 fn label() {

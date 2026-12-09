@@ -168,6 +168,10 @@ fn api_post(
           use _ <- output(auth.allow(db, "github-setup:" <> user.id, 20))
           github_account.change(db, user.id, fields)
         }
+        ["api", "notifications", id, "read"] -> {
+          use _ <- output(boards.read_notification(db, user.id, id))
+          value("status", "ok")
+        }
         ["api", "boards"] -> {
           use id <- output(boards.create(db, user.id, f("key"), f("title")))
           value("next", "/b/" <> id)
@@ -239,10 +243,17 @@ fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
       use items <- page_output(boards.list_for(db, user.id))
       wisp.html_response(workspace.page(user, items, option.Some(board)), 200)
     }
+    http.Get, [section]
+      if section == "minhas-tarefas" || section == "notificacoes"
+    -> {
+      use user <- page_output(auth.current(db, cookie(req)))
+      use items <- page_output(boards.list_for(db, user.id))
+      wisp.html_response(workspace.hub(user, items, section), 200)
+    }
     http.Get, ["health"] -> {
       use _ <- output(storage.one(
         db,
-        "select name from schema_migrations where name='015_github_label_merge.sql'",
+        "select name from schema_migrations where name='016_task_workspace.sql'",
         [],
         decode.at([0], decode.string),
       ))
@@ -269,6 +280,27 @@ fn route(req: wisp.Request, db: pog.Connection, origin: String, peer: String) {
       use user <- output(auth.current(db, cookie(req)))
       output(
         boards.lane_page(db, user.id, id, lane, wisp.get_query(req)),
+        wisp.json_response(_, 200),
+      )
+    }
+    http.Get, ["api", "boards", id, "tasks", item] -> {
+      use user <- output(auth.current(db, cookie(req)))
+      output(
+        boards.task(db, user.id, id, item, wisp.get_query(req)),
+        wisp.json_response(_, 200),
+      )
+    }
+    http.Get, ["api", "tasks", "mine"] -> {
+      use user <- output(auth.current(db, cookie(req)))
+      output(
+        boards.my_tasks(db, user.id, wisp.get_query(req)),
+        wisp.json_response(_, 200),
+      )
+    }
+    http.Get, ["api", "notifications"] -> {
+      use user <- output(auth.current(db, cookie(req)))
+      output(
+        boards.notifications(db, user.id, wisp.get_query(req)),
         wisp.json_response(_, 200),
       )
     }

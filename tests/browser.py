@@ -48,14 +48,14 @@ def feature_flows(page):
     capture(page,"labels-task")
     page.keyboard.press("Escape")
     expect(card.locator(".label-chip")).to_have_count(2)
-    page.get_by_role("button", name="Filtrar por etiquetas").click()
+    page.get_by_role("button", name="Filtros",exact=True).click()
     filters = page.locator("#label-filter")
     filters.get_by_label("Pesquisar etiquetas").fill("Urg")
     expect(filters.get_by_role("checkbox",name="Revisão")).not_to_be_visible()
     filters.get_by_role("checkbox",name="Urgente").check()
     filters.get_by_role("button",name="Aplicar filtro").click()
     expect(page.locator(".card")).to_have_count(1)
-    page.get_by_role("button", name="Filtrar por etiquetas").click()
+    page.get_by_role("button", name="Filtros",exact=True).click()
     filters.get_by_role("button",name="Limpar filtro").click()
     expect(page.locator(".card")).to_have_count(6)
     page.locator(".card-title",has_text=title).click()
@@ -93,6 +93,114 @@ def feature_flows(page):
         capture(page, "personal-github")
     page.keyboard.press("Escape")
     expect(personal.locator("input[name=secret]")).to_have_count(0)
+
+
+def daily_workspace_flows(page, browser):
+    page.set_viewport_size({"width": 1440, "height": 900})
+    board_url = page.url.split("?")[0]
+    route = base + "/api/boards/" + board_url.rsplit("/", 1)[-1]
+    origin = {"Origin": base}
+    lanes = [lane["id"] for lane in page.request.get(route).json()["lanes"]]
+
+    def command(request, action, **fields):
+        version = request.get(route).json()["version"]
+        response = request.post(route, headers=origin,
+                                form=dict(action=action, version=version, key=uuid4().hex, **fields))
+        assert response.ok, response.text()
+
+    with browser.new_context() as peer:
+        email = uuid4().hex + "@example.test"
+        password = secrets.token_urlsafe()
+        for action, fields in [("register", dict(name="Pessoa Colaboradora")), ("login", {})]:
+            response = peer.request.post(base + "/api/auth/" + action, headers=origin,
+                                         form=dict(email=email, password=password, **fields))
+            assert response.ok, response.text()
+        command(page.request, "member.set", email=email, role="editor")
+        person = next(member["id"] for member in page.request.get(route).json()["members"] if member["email"] == email)
+        for number in range(20):
+            command(page.request, "task.create", lane=lanes[0], priority="low", title=f"Item de busca {number}")
+        command(page.request, "task.create", lane=lanes[0], priority="high", title="Entrega escondida",
+                description="Termo na descrição", assignee=person, due_date="2000-01-01", blocked_reason="Aguarda revisão")
+        page.goto(board_url)
+        expect(page.locator(".card").filter(has_text="Entrega escondida")).to_have_count(0)
+        page.get_by_role("searchbox", name="Pesquisar tarefas ativas").fill("Termo na descrição")
+        page.locator("#task-search").get_by_role("button", name="Buscar").click()
+        card = page.locator(".card").filter(has_text="Entrega escondida")
+        expect(card).to_contain_text("Bloqueada")
+        expect(card).to_contain_text("Atrasada")
+        card.click()
+        dialog = page.locator("#task")
+        link = dialog.get_by_role("link",name="Link da tarefa").get_attribute("href")
+        task_id = link.split("task=")[1]
+        page.locator("#task-checklist summary").first.click()
+        dialog.get_by_label("Itens (um por linha)").fill("Conferir mudanças\nPublicar versão")
+        dialog.get_by_role("button",name="Adicionar itens",exact=True).click()
+        expect(dialog.get_by_text("Checklist · 0 de 2 itens")).to_be_visible()
+        dialog.get_by_role("button",name="Concluir Conferir mudanças").click()
+        expect(dialog.get_by_text("Checklist · 1 de 2 itens")).to_be_visible()
+        dialog.get_by_text("Modelos de checklist",exact=True).click()
+        dialog.get_by_label("Nome do modelo").fill("Publicação")
+        dialog.get_by_role("button",name="Salvar como modelo").click()
+        dialog.get_by_role("button",name="Adicionar itens do modelo").click()
+        expect(dialog.get_by_text("Checklist · 1 de 4 itens")).to_be_visible()
+        dialog.get_by_text("Comentários",exact=True).click()
+        dialog.get_by_label("Comentário",exact=True).fill("Você pode revisar?")
+        dialog.get_by_text("Mencionar participantes",exact=True).click()
+        dialog.get_by_role("checkbox",name="Pessoa Colaboradora").check()
+        dialog.get_by_role("button",name="Publicar comentário").click()
+        expect(dialog.get_by_text("Você pode revisar?",exact=True)).to_be_visible()
+        capture(page,"task-workspace")
+
+        other = peer.new_page()
+        other.goto(base + "/minhas-tarefas")
+        expect(other.get_by_role("heading",name="Atrasadas")).to_be_visible()
+        expect(other.get_by_role("link",name="Entrega escondida")).to_have_attribute("href",link)
+        notices = peer.request.get(base + "/api/notifications")
+        assert notices.ok, notices.text()
+        assert {item["kind"] for item in notices.json()["items"]} == {"assignment", "mention"}, notices.text()
+        other.get_by_role("link",name="Notificações").click()
+        expect(other.get_by_role("heading",name="Notificações",exact=True)).to_be_visible()
+        expect(other.get_by_role("link",name="Entrega escondida")).to_have_count(2)
+        other.get_by_role("button",name="Marcar como lida: Entrega escondida").first.click()
+        other.get_by_role("checkbox",name="Somente não lidas").check()
+        expect(other.get_by_role("link",name="Entrega escondida")).to_have_count(1)
+
+        dialog.get_by_label("Título",exact=True).fill("Nome do rascunho")
+        command(peer.request, "task.edit", item=task_id, title="Nome concorrente", priority="high",
+                description="Termo na descrição", assignee=person)
+        dialog.get_by_role("button",name="Salvar tarefa").click()
+        expect(dialog.get_by_text("Versão atual: Nome concorrente")).to_be_visible()
+        expect(dialog.get_by_label("Título",exact=True)).to_have_value("Nome do rascunho")
+        dialog.get_by_role("button",name="Aplicar escolhas").click()
+        dialog.get_by_role("button",name="Salvar tarefa").click()
+        expect(dialog).not_to_be_visible()
+        expect(page.locator(".card").filter(has_text="Nome do rascunho")).to_be_visible()
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.get_by_role("button",name="Mover tarefa Nome do rascunho").click()
+        move = page.locator("#task-move")
+        expect(move.get_by_label("Onde inserir")).to_have_value("bottom")
+        move.get_by_label("Coluna de destino").select_option(lanes[1])
+        move.get_by_role("button",name="Mover",exact=True).click()
+        lane = page.locator(f'[data-lane="{lanes[1]}"]')
+        expect(lane.locator(".card").filter(has_text="Nome do rascunho")).to_have_count(1)
+        lane.get_by_role("button",name="Opções de Em andamento").click()
+        lane_settings = page.locator("#lane-settings")
+        lane_settings.get_by_label("Limite de tarefas ativas").fill("1")
+        lane_settings.get_by_role("button",name="Salvar limites").click()
+        expect(lane.get_by_text("Limite excedido",exact=False)).to_be_visible()
+
+        page.goto(base + link)
+        expect(dialog.get_by_label("Título",exact=True)).to_have_value("Nome do rascunho")
+        dialog.get_by_role("button",name="Arquivar tarefa").click()
+        expect(dialog).not_to_be_visible()
+        page.goto(base + link)
+        expect(dialog.get_by_role("heading",name="Tarefa arquivada")).to_be_visible()
+        expect(dialog.get_by_role("button",name="Restaurar tarefa")).to_be_visible()
+        page.keyboard.press("Escape")
+        command(page.request, "member.remove", email=email)
+        assert peer.request.get(f"{route}/tasks/{task_id}").status == 404
+        assert peer.request.get(base + "/api/notifications").json()["items"] == []
 
 
 def run():
@@ -173,8 +281,9 @@ def run():
         page.context.set_offline(False)
         expect(page.locator("#sync")).to_contain_text("online",timeout=20000)
         feature_flows(page)
+        daily_workspace_flows(page,browser)
         assert not errors, errors
-        print("Browser passed: account, board, tasks, drag, reconnect, labels, filters, archive, restore and integrations.")
+        print("Browser passed: board, collaboration, search, task links, personal queue, notifications, checklists, conflicts, quick move and flow limits.")
         browser.close()
 
 

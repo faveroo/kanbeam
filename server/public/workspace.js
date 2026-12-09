@@ -22,7 +22,22 @@ let labelBusy = false;
 let githubAccountRequest = 0;
 
 const boardApi = () => "/api/boards/" + board().dataset.id;
-const selectedLabels = () => new URLSearchParams(location.search).get("labels") || "";
+function boardFilters() {
+  const query = new URLSearchParams(location.search);
+  for (const name of [...query.keys()]) {
+    if (!["q","labels","priority","assignee"].includes(name) || !query.get(name)) query.delete(name);
+  }
+  return query;
+}
+
+function applyBoardFilters(fields) {
+  const query = boardFilters();
+  for (const [name,value] of Object.entries(fields)) {
+    if (value) query.set(name,value);
+    else query.delete(name);
+  }
+  location.assign(location.pathname + (query.size ? "?" + query : ""));
+}
 
 function tintLabels(root = document) {
   for (const chip of $$("[data-label-color]", root)) {
@@ -93,6 +108,7 @@ async function refresh(force = false) {
     }
     const offset = lanes.scrollLeft;
     board().replaceWith(next);
+    hydrateTaskSearch();
     if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
     $(".lanes", board()).scrollLeft = offset;
     $("#sidebar nav").replaceWith($("#sidebar nav", doc));
@@ -211,7 +227,7 @@ function cardElement(task) {
   card.id = "card-" + task.id;
   card.draggable = board().dataset.role !== "viewer";
   Object.assign(card.dataset, {card:task.id, priority:task.priority, assignee:task.assignee,
-    position:task.position, labels:task.labels.join(",")});
+    position:task.position, labels:task.labels.join(","), archived:task.archived || ""});
   card.append(element("strong","card-title",task.title));
   if (task.description) card.append(element("span","card-summary",task.description));
   const meta = element("span","card-meta");
@@ -225,7 +241,21 @@ function cardElement(task) {
   card.append(meta);
   appendLabels(card,task.labels);
   setCardGithub(card,task);
+  card.append(taskIndicators(task));
   return card;
+}
+
+function cardRow(task) {
+  const row = element("div","card-row");
+  row.append(cardElement(task));
+  if (board().dataset.role !== "viewer") {
+    const move = element("button","card-move quiet","Mover");
+    move.type = "button";
+    move.dataset.quickMove = task.id;
+    move.setAttribute("aria-label","Mover tarefa " + task.title);
+    row.append(move);
+  }
+  return row;
 }
 
 async function readPage(path, query) {
@@ -242,8 +272,9 @@ async function turnLanePage(button) {
   const cursor = forward ? lane.dataset.next : pages.at(-2);
   $(".lane-pages",lane).inert = true;
   try {
-    const page = await readPage("/lanes/" + encodeURIComponent(lane.dataset.lane),
-      new URLSearchParams({after:cursor, labels:selectedLabels()}));
+    const query = boardFilters();
+    query.set("after",cursor);
+    const page = await readPage("/lanes/" + encodeURIComponent(lane.dataset.lane),query);
     if (!page || !lane.isConnected) return;
     if (page.version !== revision()) {
       desiredVersion = Math.max(desiredVersion,page.version);
@@ -253,7 +284,7 @@ async function turnLanePage(button) {
     if (forward) pages.push(cursor); else pages.pop();
     lanePages.set(lane,pages);
     const cards = $(".cards",lane);
-    cards.replaceChildren(...page.tasks.map(cardElement));
+    cards.replaceChildren(...page.tasks.map(cardRow));
     tintLabels(cards);
     lane.dataset.next = page.next ?? "";
     $("[data-page-next]",lane).hidden = page.next === null;
@@ -280,7 +311,11 @@ async function showArchive(pages = [""]) {
     nextArchive = page.next;
     const rows = page.tasks.map(task => {
       const row = element("li");
-      row.append(element("strong","",task.title));
+      const title = element("strong");
+      const link = element("a","",task.title);
+      link.href = taskHref(board().dataset.id,task.id);
+      title.append(link);
+      row.append(title);
       const day = new Date(task.archived).toLocaleDateString("pt-BR");
       row.append(element("small","muted",day + " · " + priorityNames[task.priority]));
       if (task.description) row.append(element("p","card-summary",task.description));
@@ -564,7 +599,7 @@ async function taskGithub(card,dialog) {
   } else if (["pending","leased","failed"].includes(status)) {
     pane.hidden = false;
     output.textContent = status === "failed" ? "Falha ao criar a issue. Consulte Integrações." : "Criação da issue pendente.";
-  } else if (form) {
+  } else if (form && !card.dataset.archived) {
     try {
       const settings = await readPage("/github","");
       if (!settings || !dialog.open || card !== editingCard) return;
@@ -578,31 +613,62 @@ async function taskGithub(card,dialog) {
   }
 }
 
-function openDialog(id, trigger) {
+function openDialog(id, trigger, task = null) {
   const dialog = document.getElementById(id);
   if (!dialog) return;
   const lane = trigger?.closest(".lane");
-  const card = trigger?.closest(".card");
+  const card = task ? cardElement(task) : null;
   for (const form of $$("form", dialog)) {
     form.reset();
     delete form.dataset.retryKey;
-    form.dataset.version = String(revision());
+    delete form.dataset.conflict;
+    form.dataset.version = String(task?.version ?? revision());
     const error = $(".form-error", form);
     if (error) error.textContent = "";
   }
   if (id === "task") {
     editingCard = card;
+    taskBaseline = task ? taskFieldsFor(task) : null;
+    pendingTaskConflicts.clear();
     const edit = $("form", dialog);
-    const readOnly = board().dataset.role === "viewer";
+    const archived = Boolean(task?.archived);
+    const readOnly = (task?.role || board().dataset.role) === "viewer" || archived;
+    const laneId = task?.lane || lane?.dataset.lane;
     setField(edit, "action", card ? "task.edit" : "task.create");
-    setField(edit, "lane", lane.dataset.lane);
-    setField(edit, "title", card ? $(".card-title",card).textContent : "");
-    setField(edit, "description", card ? $(".card-summary",card)?.textContent || "" : "");
-    setField(edit, "priority", card?.dataset.priority || "medium");
-    setField(edit, "assignee", card?.dataset.assignee || "");
-    $("h2",dialog).textContent = card ? (readOnly ? "Detalhes da tarefa" : "Editar tarefa") : "Criar tarefa";
+    setField(edit, "lane", laneId);
+    if (task) {
+      taskAssigneeOptions(edit.elements.assignee, task.people, task.assignee);
+      for (const [name,value] of Object.entries(taskBaseline)) setField(edit,name,value);
+    }
+    $("h2",dialog).textContent = archived ? "Tarefa arquivada"
+      : card ? (readOnly ? "Detalhes da tarefa" : "Editar tarefa") : "Criar tarefa";
+    $("#task-conflict").hidden = true;
+    $("#task-conflict").replaceChildren();
+    $("#task-extra-status").textContent = "";
+    $("#task-checklist").open = false;
+    $("#task-comments").open = false;
+    const share = $("#task-share");
+    share.hidden = !task;
+    $(".task-restore-link",share)?.remove();
+    if (task) {
+      $("#task-link").href = taskHref(board().dataset.id,task.id);
+      if (archived && task.role !== "viewer") {
+        const restore = taskCommand("task.restore","Restaurar tarefa",[],task.id,task.version);
+        restore.classList.add("task-restore-link");
+        share.append(restore);
+      }
+    }
     const extras = $(".existing-task",dialog);
-    if (extras) extras.hidden = !card;
+    if (extras) extras.hidden = !card || readOnly;
+    const move = $("#task-move");
+    if (move) {
+      move.open = false;
+      const form = $("form",move);
+      if (task) {
+        form.elements.lane.replaceChildren(...task.lanes.map(lane => new Option(lane.title,lane.id)));
+      }
+      updateMovePlacement(form);
+    }
     const labels = $(".task-labels",dialog);
     labels.hidden = !card || !$(".label-row",labels);
     labels.open = false;
@@ -619,10 +685,11 @@ function openDialog(id, trigger) {
       const index = Number(card.dataset.position);
       for (const form of $$("form",dialog)) {
         setField(form,"item",card.dataset.card);
-        setField(form,"lane",lane.dataset.lane);
+        setField(form,"lane",laneId);
         setField(form,"place",String(index+1));
       }
     }
+    taskCollaboration(task);
   }
   if (id === "lane-settings") {
     for (const form of $$("form",dialog)) {
@@ -630,10 +697,16 @@ function openDialog(id, trigger) {
       setField(form,"title",$("h2",lane).textContent);
       setField(form,"place",String($$(".lane").indexOf(lane)+1));
       setField(form,"completed",lane.dataset.completes);
+      setField(form,"limit",lane.dataset.limit);
+      setField(form,"days",lane.dataset.stagnantDays);
     }
   }
   if (id === "label-filter") {
-    const selected = selectedLabels().split(",");
+    const query = boardFilters();
+    const selected = (query.get("labels") || "").split(",");
+    const form = $("#label-filter-form",dialog);
+    setField(form,"priority",query.get("priority") || "");
+    setField(form,"assignee",query.get("assignee") || "");
     for (const input of $$("input[name=filter-label]",dialog)) input.checked = selected.includes(input.value);
   }
   for (const input of $$("[data-label-search]",dialog)) {
@@ -668,12 +741,21 @@ document.addEventListener("click", event => {
     showArchive(archivePages.slice(0,-1));
   } else if (button.dataset.restore) {
     restoreTask(button);
+  } else if (button.dataset.quickMove) {
+    showTask(button.dataset.quickMove,button,true);
+  } else if (button.hasAttribute("data-copy-task")) {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText($("#task-link").href).then(() => announce("Link copiado."),
+        () => announce("Use o link da tarefa para copiar o endereço."));
+    } else announce("Use o link da tarefa para copiar o endereço.");
+  } else if (button.dataset.commentsMore) {
+    moreTaskComments(button);
   } else if (button.hasAttribute("data-clear-labels")) {
-    location.assign(location.pathname);
+    applyBoardFilters({labels:"",priority:"",assignee:""});
   } else if (button.dataset.open) {
     openDialog(button.dataset.open, button);
   } else if (button.dataset.card) {
-    openDialog("task", button);
+    showTask(button.dataset.card,button);
   }
 });
 
@@ -688,6 +770,7 @@ document.addEventListener("input", event => {
 
 document.addEventListener("change", async event => {
   const input = event.target;
+  if (input.matches("#task-move select[name=placement]")) updateMovePlacement(input.form);
   if (!input.matches("input[name=task-label]") || !editingCard || labelBusy) return;
   const dialog = $("#task");
   const labels = $(".task-labels",dialog);
@@ -720,6 +803,13 @@ document.addEventListener("change", async event => {
   }
 });
 document.addEventListener("close", event => {
+  if (event.target.id === "task" && !event.target.open) {
+    const url = new URL(location.href);
+    if (url.searchParams.has("task")) {
+      url.searchParams.delete("task");
+      history.replaceState(null,"",url);
+    }
+  }
   if (event.target.id === "github-account" && !event.target.open) {
     githubAccountRequest++;
     $("#github-account-content").replaceChildren();
@@ -744,16 +834,22 @@ document.addEventListener("submit", async event => {
   event.preventDefault();
   if (form.getAttribute("action") === githubAccountApi) { saveGithubAccount(form); return; }
   if (form.id === "archive-search") { showArchive(); return; }
+  if (form.id === "task-search") { applyBoardFilters({q:form.elements.q.value.trim()}); return; }
   if (form.id === "label-filter-form") {
-    const labels = new FormData(form).getAll("filter-label");
-    const query = labels.length ? "?" + new URLSearchParams({labels:labels.join(",")}) : "";
-    location.assign(location.pathname + query);
+    const data = new FormData(form);
+    applyBoardFilters({labels:data.getAll("filter-label").join(","),
+      priority:data.get("priority"),assignee:data.get("assignee")});
     return;
   }
   const submit = $("button[type=submit]",form);
   if (submit.disabled) return;
   const data = new URLSearchParams(new FormData(form));
   const action = data.get("action") || "";
+  const taskExtra = action === "task.comment" || action.startsWith("checklist.");
+  if (action === "task.comment") {
+    data.set("mentions",data.getAll("mention").join(","));
+    data.delete("mention");
+  }
   if (action === "github.remove" && !window.confirm("Remover esta integração e seus vínculos com issues?")) return;
   if (action === "github.connect" || action === "github.configure") {
     data.set("done",data.getAll("done-lane").join(","));
@@ -765,6 +861,7 @@ document.addEventListener("submit", async event => {
       "label.delete":"Excluir a etiqueta de todas as tarefas deste quadro?"};
     if (!window.confirm(messages[action])) return;
   }
+  if (action === "checklist.template_delete" && !window.confirm("Excluir este modelo de checklist do quadro?")) return;
   if (data.has("place")) {
     data.set("position", String(Number(data.get("place")) - 1));
     data.delete("place");
@@ -791,6 +888,24 @@ document.addEventListener("submit", async event => {
       $("#recovery").showModal();
     } else if (result.next || action === "board.delete") {
       location.assign(result.next || "/");
+    } else if (taskExtra) {
+      const dialog = $("#task");
+      if (dialog.open && editingCard?.dataset.card === data.get("item")) {
+        syncTaskVersion(dialog,result.version);
+        form.reset();
+        const task = await taskDetails(data.get("item")).catch(() => null);
+        if (!task) {
+          $("#task-extra-status").textContent = "Alteração salva. Reabra a tarefa para atualizar.";
+          return;
+        }
+        if (dialog.open && editingCard?.dataset.card === task.id) {
+          if (task.version !== result.version || task.archived || task.role === "viewer") {
+            reconcileTaskDraft($("form",dialog),task);
+          }
+          taskCollaboration(task,true);
+          $("#task-extra-status").textContent = action === "task.comment" ? "Comentário publicado." : "Checklist atualizada.";
+        }
+      }
     } else {
       form.closest("dialog")?.close();
       desiredVersion = Math.max(desiredVersion, result.version);
@@ -801,11 +916,21 @@ document.addEventListener("submit", async event => {
   } catch (failure) {
     error.textContent = failure.status ? failure.message : "Conexão interrompida. Tente salvar novamente.";
     if (failure.status === 409) {
-      error.textContent += " Feche esta janela e abra a tarefa ou opção novamente.";
       refreshAgain = true;
+      if (action === "task.edit" && taskBaseline) {
+        try {
+          const task = await taskDetails(data.get("item"));
+          if (form.closest("dialog")?.open && editingCard?.dataset.card === task.id) {
+            reconcileTaskDraft(form,task);
+            error.textContent = "";
+          }
+        } catch (error) { announce(error.message); }
+      } else {
+        error.textContent += " Feche esta janela e abra a tarefa ou opção novamente.";
+      }
     }
   } finally {
-    submit.disabled = false;
+    submit.disabled = form.dataset.conflict === "true";
     form.removeAttribute("aria-busy");
   }
 });
@@ -855,4 +980,8 @@ document.addEventListener("dragend", () => { dragged = null; clearDrop(); refres
 window.addEventListener("pagehide", () => { leaving = true; clearTimeout(reconnectTimer); socket?.close(); });
 window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
 tintLabels();
+hydrateTaskSearch();
+setupTaskHub();
+const linkedTask = new URLSearchParams(location.search).get("task");
+if (linkedTask && board()) showTask(linkedTask);
 connect();

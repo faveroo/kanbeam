@@ -20,6 +20,8 @@ fn translate(error: pog.QueryError) -> Failure {
     pog.PostgresqlError("KB409", ..) -> Stale
     pog.PostgresqlError("KB422", ..)
     | pog.PostgresqlError("22P02", ..)
+    | pog.PostgresqlError("22007", ..)
+    | pog.PostgresqlError("22008", ..)
     | pog.PostgresqlError("22003", ..)
     | pog.PostgresqlError("23502", ..)
     | pog.ConstraintViolated(..) -> Invalid

@@ -18,8 +18,15 @@ pub fn viewer_sees_escaped_card_text_without_column_mutations_test() {
       [],
       None,
       None,
+      None,
+      None,
+      None,
+      False,
+      0,
+      0,
     )
-  let lane = snapshot.Lane("lane", "Revisão", [card], 1, None, False)
+  let lane =
+    snapshot.Lane("lane", "Revisão", [card], 1, None, False, 1, None, None)
   let board =
     snapshot.Board(
       "board",

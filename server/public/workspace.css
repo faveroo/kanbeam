@@ -96,6 +96,53 @@ button:active {transform:translateY(1px)}
 .lane-pages button {font-size:.85rem}
 .lane-pages button[hidden] {display:none}
 .cards {content-visibility:auto;contain-intrinsic-block-size:auto 420px}
+.visually-hidden {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.task-search {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px}
+.task-search label {flex:1 1 235px;max-width:440px}
+.task-search input {width:100%}
+.task-search a {text-decoration:underline}
+.lane-empty {padding:8px 4px;margin:0;line-height:1.35}
+.card-row {position:relative;min-width:0}
+.card-row:has(.card-move) .card {padding-inline-end:64px}
+.card-move {position:absolute;inset:7px 7px auto auto;border-radius:4px;padding:5px 6px;font-size:.81rem;min-height:34px}
+.task-indicators {display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.task-indicators:empty {display:none}
+.task-indicator {display:inline-block;border:1px solid var(--line);border-radius:4px;padding:2px 5px;color:var(--muted);font-size:.77rem;line-height:1.3}
+.task-indicator.attention,.task-conflict .attention {color:var(--ink);border-color:var(--accent);background:var(--lane);font-weight:600}
+.lane>header .task-indicator {max-width:8rem}
+.task-share {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+.task-share[hidden] {display:none}
+.task-share a {text-decoration:underline}
+.task-conflict {padding:12px;margin:8px 0;background:var(--lane);border-radius:5px}
+.task-conflict-choice {display:grid;gap:4px;margin:8px 0}
+.task-conflict-current {white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);max-height:7rem;overflow:auto}
+#task-collaboration details,.github-triage {margin:8px 0;padding:8px;border:1px solid var(--line);border-radius:5px;min-width:0}
+#task-collaboration summary,.github-triage summary {font-weight:600;cursor:pointer}
+#task-extra-status:empty {display:none}
+.checklist-items,.task-comments-list,.triage-preview-list {list-style:none;margin:8px 0;padding:0}
+.checklist-item {display:flex;align-items:start;flex-wrap:wrap;gap:6px;border-bottom:1px solid var(--line);padding:6px 0}
+.checklist-item>span {flex:1 1 12ch;min-width:0;overflow-wrap:anywhere}
+.checklist-done {text-decoration:line-through;color:var(--muted)}
+#task-collaboration .checklist-options {padding:2px 6px;margin:0}
+dialog .task-command {margin:8px 0}
+dialog .checklist-item>.task-command {margin:0;padding:0}
+.task-command .form-error:empty {display:none}
+.task-comment,.triage-preview-list li {padding:8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.task-comment small,.triage-preview-list small {display:block}
+.comment-body {white-space:pre-wrap;margin:4px 0}
+label.mention-person,.hub-toggle {display:flex;gap:6px;align-items:center;margin-top:8px}
+.mention-person input,.hub-toggle input {width:auto}
+.triage-rules {display:grid;gap:6px;padding-left:20px}
+.triage-rules li {overflow-wrap:anywhere}
+.hub {padding:clamp(26px,3vw,48px) clamp(20px,3vw,48px);max-width:960px}
+.hub-group {margin-top:20px}
+.hub-group h2 {font-size:1.3rem}
+.hub-list {margin:6px 0 18px;list-style:none;padding:0;border-block-start:1px solid var(--line)}
+.hub-row {padding:12px;display:flex;gap:8px 16px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.hub-row.unread {background:var(--lane);border-inline-start:3px solid var(--accent)}
+.hub-row-main {display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+.hub-task-link {font-weight:600;text-decoration:underline}
+.hub-row-meta {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .card-labels {display:flex;flex-wrap:wrap;gap:4px}
 .label-chip {--label-color:var(--accent);display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:1px 7px;border:1px solid var(--line);border-radius:999px;color:var(--ink);font-size:.78rem;line-height:1.4;overflow-wrap:anywhere;background:color-mix(in srgb,var(--label-color) 12%,var(--surface))}
 .label-chip::before {content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--label-color)}

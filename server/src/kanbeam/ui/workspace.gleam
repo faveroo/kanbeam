@@ -59,6 +59,28 @@ fn rail(all: List(boards.Summary), current: String, user: auth.User) {
           [text("+")],
         ),
       ]),
+      h.a(
+        [
+          a.href("/minhas-tarefas"),
+          a.class("rail-link"),
+          c.attr("aria-current", case current {
+            "minhas-tarefas" -> "page"
+            _ -> "false"
+          }),
+        ],
+        [text("Minhas tarefas")],
+      ),
+      h.a(
+        [
+          a.href("/notificacoes"),
+          a.class("rail-link"),
+          c.attr("aria-current", case current {
+            "notificacoes" -> "page"
+            _ -> "false"
+          }),
+        ],
+        [text("Notificações")],
+      ),
       board_links(all, True, current),
       board_links(all, False, current),
     ]),
@@ -239,8 +261,68 @@ fn card_view(
             }),
           ])
       },
+      h.span([a.class("task-indicators")], [
+        case card.due_date {
+          Some(date) ->
+            h.small(
+              [
+                a.class("task-indicator"),
+                c.attr("data-due", date),
+                c.attr("data-completed", case card.completed {
+                  Some(_) -> "true"
+                  None -> "false"
+                }),
+              ],
+              [text(date)],
+            )
+          None -> none()
+        },
+        case card.blocked_reason {
+          Some(reason) ->
+            h.small([a.class("task-indicator attention"), a.title(reason)], [
+              text("Bloqueada"),
+            ])
+          None -> none()
+        },
+        case card.stagnant {
+          True ->
+            h.small([a.class("task-indicator attention")], [text("Parada")])
+          False -> none()
+        },
+        case card.checklist_total {
+          0 -> none()
+          n ->
+            h.small([a.class("task-indicator")], [
+              text(
+                int.to_string(card.checklist_done)
+                <> " de "
+                <> int.to_string(n)
+                <> " itens",
+              ),
+            ])
+        },
+      ]),
     ],
   )
+}
+
+fn card_row(card: Card, people, labels, editable: Bool) {
+  h.div([a.class("card-row")], [
+    card_view(card, people, labels, editable),
+    case editable {
+      True ->
+        h.button(
+          [
+            a.type_("button"),
+            a.class("card-move quiet"),
+            c.attr("data-quick-move", card.id),
+            c.attr("aria-label", "Mover tarefa " <> card.title),
+          ],
+          [text("Mover")],
+        )
+      False -> none()
+    },
+  ])
 }
 
 fn lane_view(
@@ -255,6 +337,14 @@ fn lane_view(
       a.class("lane"),
       c.attr("data-lane", lane.id),
       c.attr("data-total", int.to_string(lane.total)),
+      c.attr(
+        "data-limit",
+        option.map(lane.work_limit, int.to_string) |> option.unwrap(""),
+      ),
+      c.attr(
+        "data-stagnant-days",
+        option.map(lane.stagnant_days, int.to_string) |> option.unwrap(""),
+      ),
       c.attr("data-completes", case lane.completes {
         True -> "true"
         False -> "false"
@@ -275,7 +365,35 @@ fn lane_view(
           [],
         ),
         h.h2([a.id("lane-" <> lane.id)], [text(lane.title)]),
-        h.span([a.class("qty")], [text(int.to_string(lane.total))]),
+        h.span([a.class("qty")], [
+          text(case lane.matched == lane.total {
+            True -> int.to_string(lane.total)
+            False ->
+              int.to_string(lane.matched) <> " de " <> int.to_string(lane.total)
+          }),
+        ]),
+        case lane.work_limit {
+          Some(limit) ->
+            h.span(
+              [
+                a.class(case lane.total > limit {
+                  True -> "task-indicator attention"
+                  False -> "task-indicator"
+                }),
+              ],
+              [
+                text(case lane.total > limit {
+                  True ->
+                    "Limite excedido · "
+                    <> int.to_string(lane.total)
+                    <> "/"
+                    <> int.to_string(limit)
+                  False -> "Limite " <> int.to_string(limit)
+                }),
+              ],
+            )
+          None -> none()
+        },
         case editable {
           True ->
             h.button(
@@ -289,10 +407,14 @@ fn lane_view(
           False -> none()
         },
       ]),
-      h.div(
-        [a.class("cards")],
-        list.map(lane.tasks, card_view(_, people, labels, editable)),
-      ),
+      h.div([a.class("cards")], case lane.tasks, lane.total {
+        [], n if n > 0 -> [
+          h.p([a.class("muted lane-empty")], [
+            text("Nenhuma tarefa corresponde aos filtros."),
+          ]),
+        ]
+        _, _ -> list.map(lane.tasks, card_row(_, people, labels, editable))
+      }),
       h.div([a.class("lane-pages")], [
         h.button(
           [
@@ -324,6 +446,7 @@ fn lane_view(
 fn board_view(b: Board) {
   let editable = b.role != "viewer"
   let total = list.fold(b.lanes, 0, fn(n, l) { n + l.total })
+  let matched = list.fold(b.lanes, 0, fn(n, l) { n + l.matched })
   let labels =
     b.labels |> list.map(fn(label) { #(label.id, label) }) |> dict.from_list
   let people =
@@ -349,7 +472,13 @@ fn board_view(b: Board) {
         ]),
         h.div([a.class("board-bar")], [
           h.div([a.class("board-count")], [
-            text(count(total, "tarefa ativa", "tarefas ativas")),
+            text(case matched == total {
+              True -> count(total, "tarefa ativa", "tarefas ativas")
+              False ->
+                int.to_string(matched)
+                <> " de "
+                <> count(total, "tarefa ativa", "tarefas ativas")
+            }),
           ]),
           h.div([a.class("actions")], [
             c.button("Histórico", "history", "quiet"),
@@ -358,13 +487,39 @@ fn board_view(b: Board) {
               "archive",
               "quiet",
             ),
-            c.button("Filtrar por etiquetas", "label-filter", "quiet"),
+            c.button("Filtros", "label-filter", "quiet"),
             case editable {
               True -> c.button("+ Coluna", "new-lane", "quiet")
               False -> none()
             },
           ]),
         ]),
+        h.form(
+          [a.id("task-search"), a.class("task-search"), c.attr("method", "get")],
+          [
+            h.label([], [
+              h.span([a.class("visually-hidden")], [
+                text("Pesquisar tarefas ativas"),
+              ]),
+              h.input([
+                a.name("q"),
+                a.type_("search"),
+                c.attr("maxlength", "120"),
+                c.attr("placeholder", "Pesquisar tarefas ou issues"),
+              ]),
+            ]),
+            h.button([a.type_("submit"), a.class("secondary")], [text("Buscar")]),
+            h.a(
+              [
+                a.class("quiet"),
+                a.href("/b/" <> b.id),
+                a.id("task-search-clear"),
+                a.hidden(True),
+              ],
+              [text("Limpar busca e filtros")],
+            ),
+          ],
+        ),
       ]),
       h.div(
         [
@@ -398,6 +553,54 @@ pub fn page(
     None -> #("", "Meus quadros", directory(items))
     Some(b) -> #(b.id, b.title, board_view(b))
   }
+  layout(user, items, id, title, work)
+}
+
+pub fn hub(user: auth.User, items: List(boards.Summary), section: String) {
+  let notifications = section == "notificacoes"
+  let title = case notifications {
+    True -> "Notificações"
+    False -> "Minhas tarefas"
+  }
+  layout(
+    user,
+    items,
+    section,
+    title,
+    h.section([a.class("hub"), c.attr("data-hub", section)], [
+      h.h1([], [text(title)]),
+      case notifications {
+        True ->
+          h.label([a.class("hub-toggle")], [
+            h.input([a.id("notifications-unread"), a.type_("checkbox")]),
+            text("Somente não lidas"),
+          ])
+        False -> none()
+      },
+      h.p([a.id("hub-status"), a.class("muted"), c.attr("role", "status")], [
+        text("Carregando…"),
+      ]),
+      h.div([a.id("hub-items")], []),
+      h.button(
+        [
+          a.id("hub-next"),
+          a.type_("button"),
+          a.class("secondary"),
+          a.hidden(True),
+        ],
+        [text("Carregar mais")],
+      ),
+    ]),
+  )
+}
+
+fn layout(
+  user: auth.User,
+  items: List(boards.Summary),
+  id: String,
+  title: String,
+  work,
+) {
   c.document(
     title,
     h.div([a.id("workspace")], [

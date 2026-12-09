@@ -47,15 +47,27 @@ fn selected_labels(fields: Fields) -> List(String) {
   |> list.take(50)
 }
 
+fn task_filters(query: Fields) -> String {
+  [
+    #("q", field(query, "q") |> string.trim |> string.slice(0, 120)),
+    #("priority", field(query, "priority") |> string.slice(0, 6)),
+    #("assignee", field(query, "assignee") |> string.slice(0, 36)),
+  ]
+  |> list.map(fn(pair) { #(pair.0, json.string(pair.1)) })
+  |> json.object
+  |> json.to_string
+}
+
 pub fn snapshot(db: pog.Connection, user: String, id: String, query: Fields) {
   storage.scalar(
     db,
-    "select board_snapshot($1,$2,$3::text[]) as snapshot
+    "select board_snapshot($1,$2,$3::text[],$4::text::jsonb) as snapshot
     where exists (select from members where board_id=$2 and account_id=$1)",
     [
       pog.text(user),
       pog.text(id),
       pog.array(pog.text, selected_labels(query)),
+      pog.text(task_filters(query)),
     ],
   )
 }
@@ -70,7 +82,7 @@ pub fn lane_page(
   let after = int.parse(field(query, "after")) |> result.unwrap(-1)
   storage.scalar(
     db,
-    "select (active_lane_page(b.id,l.id,$4,$5::text[]) || jsonb_build_object('version',b.version))::text
+    "select (active_lane_page(b.id,l.id,$4,$5::text[],$6::text::jsonb) || jsonb_build_object('version',b.version))::text
      from boards b join members m on m.board_id=b.id and m.account_id=$1
      join lanes l on l.board_id=b.id and l.id=$3 where b.id=$2",
     [
@@ -79,7 +91,45 @@ pub fn lane_page(
       pog.text(lane),
       pog.int(after),
       pog.array(pog.text, selected_labels(query)),
+      pog.text(task_filters(query)),
     ],
+  )
+}
+
+pub fn task(db: pog.Connection, user: String, id: String, item: String, query) {
+  storage.scalar(
+    db,
+    "select details from board_task_details($1,$2,$3,$4) as details where details is not null",
+    [
+      pog.text(user),
+      pog.text(id),
+      pog.text(item),
+      pog.text(field(query, "before")),
+    ],
+  )
+}
+
+pub fn my_tasks(db: pog.Connection, user: String, query: Fields) {
+  storage.scalar(db, "select my_task_page($1,$2)", [
+    pog.text(user),
+    pog.text(field(query, "after")),
+  ])
+}
+
+pub fn notifications(db: pog.Connection, user: String, query: Fields) {
+  storage.scalar(db, "select my_notification_page($1,$2,$3)", [
+    pog.text(user),
+    pog.text(field(query, "after")),
+    pog.bool(field(query, "unread") == "true"),
+  ])
+}
+
+pub fn read_notification(db: pog.Connection, user: String, id: String) {
+  storage.scalar(
+    db,
+    "update task_notifications set read_at=coalesce(read_at,now())
+      where recipient_id=$1 and id=$2 returning id",
+    [pog.text(user), pog.text(id)],
   )
 }
 
@@ -195,6 +245,16 @@ pub fn command(db: pog.Connection, user: String, id: String, fields: Fields) {
           | "github.create_issue"
           | "github.retry" ->
             "select board_github_command($1,$2,$3,$4,$5,$6::text::jsonb)"
+          "lane.flow"
+          | "task.comment"
+          | "checklist.add"
+          | "checklist.toggle"
+          | "checklist.edit"
+          | "checklist.remove"
+          | "checklist.apply"
+          | "checklist.template_save"
+          | "checklist.template_delete" ->
+            "select board_task_workspace_command($1,$2,$3,$4,$5,$6::text::jsonb)"
           _ -> "select board_command($1,$2,$3,$4,$5,$6::text::jsonb)"
         }
         storage.one(

@@ -69,9 +69,14 @@ class BoardCommands(unittest.TestCase):
     def test_removing_participant_unassigns_work_and_preserves_history(self):
         self.command("task.create", {"lane": self.lanes[0], "title": "Draft",
                                      "assignee": self.viewer, "priority": "high"})
+        notice_sql = "SELECT my_notification_page(%s,'',false)"
+        before = json.loads(self.scalar(notice_sql, self.viewer))["items"]
+        self.assertEqual([notice["kind"] for notice in before], ["assignment"])
+        self.assertEqual(json.loads(self.scalar(notice_sql, self.stranger))["items"], [])
         email = self.scalar("SELECT email FROM accounts WHERE id=%s", self.viewer)
         self.command("member.remove", {"email": email}, 2)
         self.assertIsNone(self.scalar("SELECT assignee FROM tasks WHERE board_id=%s", self.board))
+        self.assertEqual(json.loads(self.scalar(notice_sql, self.viewer))["items"], [])
         self.assertEqual(self.scalar("SELECT count(*) FROM changes WHERE board_id=%s", self.board), 2)
 
     def test_board_create_and_delete_receipts(self):

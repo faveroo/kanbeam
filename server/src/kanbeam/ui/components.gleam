@@ -98,6 +98,11 @@ pub fn document(title: String, content: Element(m)) {
       element("script", [attr("src", "/assets/theme.js")], []),
       element(
         "script",
+        [attr("src", "/assets/task-workspace.js"), attr("defer", "")],
+        [],
+      ),
+      element(
+        "script",
         [attr("src", "/assets/workspace.js"), attr("defer", "")],
         [],
       ),
