@@ -32,6 +32,12 @@ Como proprietário do quadro, abra **Opções → Integrações → Conectar rep
 
 Para sincronizar responsáveis, confirme a identidade da pessoa nos dois sistemas e que ela participa do quadro. Com a conexão de migração, use `python scripts/github_access.py map-identity EMAIL_KANBEAM ID_USUARIO_GITHUB` e habilite **Responsável do GitHub** nas configurações da integração.
 
+### Triar a entrada por etiqueta
+
+Na integração ativa, abra **Triagem de issues**. Cadastre a etiqueta como aparece no GitHub e escolha a coluna. Se várias regras corresponderem, o Kanbeam usa a primeira na lista. Com **Todas as issues**, as demais entram na coluna de entrada padrão. Com **Somente issues com regras correspondentes**, elas aguardam uma etiqueta elegível. Issues já vinculadas continuam sincronizando quando suas etiquetas mudam. Issues fechadas seguem o mapeamento de conclusão quando a sincronização de estado está ativa.
+
+**Prévia das 25 mais recentes** consulta uma amostra do repositório e mostra o destino, vínculos existentes e issues fora das regras. A importação efetiva usa separadamente o botão **Importar issues**.
+
 ## Diagnóstico
 
 | Sintoma | O que conferir |

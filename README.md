@@ -27,6 +27,14 @@ O gerador cria `.env` uma única vez. Para configurar manualmente, copie [.env.e
 
 Em novos quadros, **Concluído** registra a data de conclusão ao receber uma tarefa. O proprietário pode alterar essa regra nas opções de cada coluna. O arquivamento automático começa em 30 dias e aceita 7, 15, 30, 60 ou 90 dias, além de **Nunca**. O arquivamento manual está no detalhe de uma tarefa ativa. A restauração reinsere a tarefa na coluna de origem e reinicia o prazo automático para uma tarefa que segue concluída. O arquivamento mantém o identificador, as etiquetas, as atribuições e os vínculos com issues. A exclusão remove a tarefa.
 
+### Encontrar e acompanhar o trabalho
+
+- Use **Pesquisar tarefas ou issues** para buscar no título, na descrição ou por referências como `dono/repo#123`. Em **Filtros**, combine responsável, prioridade e etiquetas. Abra o cartão e use **Copiar link** para compartilhar o endereço com participantes do quadro. O mesmo link abre o cartão depois de movê-lo ou arquivá-lo.
+- Em **Minhas tarefas**, consulte suas atribuições pendentes de todos os quadros. O prazo é opcional e é exibido conforme a data local do navegador. **Notificações** reúne atribuições feitas por outras pessoas e menções em comentários.
+- No cartão, abra **Checklist** para adicionar um item por linha. Salve a lista como modelo para reutilizar seus itens em outras tarefas do mesmo quadro. Use **Comentários → Mencionar participantes** para associar pessoas ao comentário.
+- O botão **Mover** no cartão abre a escolha de coluna, início, fim ou posição exata. Se duas edições alterarem o mesmo campo, a interface mostra a versão atual e permite manter o rascunho ou escolher o valor salvo.
+- Nas opções da coluna, defina um limite visual de tarefas ativas e após quantos dias sinalizar uma tarefa parada. A contagem considera toda a coluna, inclusive com filtros. O tempo nessa coluna é reiniciado ao mover ou restaurar a tarefa. Para tarefas pendentes que já existiam antes desse recurso, a contagem começa na migração. Informe um motivo no cartão para sinalizar um bloqueio.
+
 ## GitHub Issues
 
 O [guia de integração](GITHUB_INTEGRATION.md) detalha a configuração e o roteiro de validação de ponta a ponta.
@@ -38,6 +46,7 @@ Cada conta pode conectar seu GitHub App em **Meu perfil → Meu GitHub** e autor
 1. Abra **Meu GitHub** e copie a URL do webhook da conta. Crie um GitHub App com **Issues: Read and write** e mantenha **Metadata: Read-only**. Configure a URL e um secret aleatório exclusivo. Assine os eventos **Issues**, **Label** e **Repository**. [Criar um GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app).
 2. Instale o App nos repositórios escolhidos e gere uma chave privada. Em **Meu GitHub**, informe o App ID, o Installation ID, o PEM, o secret e o nome `dono/repositório`. O Kanbeam verifica que o App está autorizado a escrever em Issues e guarda as credenciais criptografadas. Use **Autorizar repositório** para adicionar outros repositórios da instalação.
 3. Em **Opções → Integrações**, conecte um repositório autorizado, escolha as colunas de entrada, conclusão e reabertura e selecione os campos sincronizados. **Importar issues** importa o acervo existente. **Criar issue no GitHub** fica no detalhe de uma tarefa local. Para trocar de instalação, remova as integrações correspondentes dos quadros e então remova o App em **Meu GitHub**.
+4. Em **Triagem de issues**, associe etiquetas do repositório a colunas e escolha se somente issues com regras correspondentes podem entrar. Para examinar o efeito antes de importar, use a prévia das 25 issues mais recentes.
 
 A implantação precisa de `GITHUB_CREDENTIALS_KEY`, uma chave de 32 bytes em hexadecimal. `scripts/local_env.py` já gera a chave para novos ambientes. Guarde-a com o backup do banco, pois ela é necessária para ler as credenciais salvas. A configuração compartilhada por `GITHUB_APP_ID`, `GITHUB_APP_KEY_FILE`, `GITHUB_WEBHOOK_SECRET` e concessões via `scripts/github_access.py` continua disponível para instalações existentes.
 
