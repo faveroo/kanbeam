@@ -78,6 +78,22 @@ async function post(url, fields) {
 
 function activeDialog() { return $("dialog[open]"); }
 
+function clearTaskLink() {
+  const url = new URL(location.href);
+  if (url.searchParams.has("task")) {
+    url.searchParams.delete("task");
+    history.replaceState(null,"",url);
+  }
+}
+
+function closeDialog(dialog) {
+  if (!dialog?.open) return;
+  // Clear the deep link before refresh can replace the dialog. The native
+  // close event is asynchronous and may not reach the document after removal.
+  if (dialog.id === "task") clearTaskLink();
+  dialog.close();
+}
+
 async function refresh(force = false) {
   if (!board() || leaving) return;
   if (activeDialog() || dragged) {
@@ -814,7 +830,7 @@ function openDialog(id, trigger, task = null) {
     input.value = "";
     for (const row of $$("[data-label-row]",dialog)) row.hidden = false;
   }
-  if (activeDialog() && activeDialog() !== dialog) activeDialog().close();
+  if (activeDialog() && activeDialog() !== dialog) closeDialog(activeDialog());
   dialog.showModal();
   ($("input:not([type=hidden]):not(:disabled)",dialog) || $("button",dialog))?.focus();
   if (id === "archive") showArchive();
@@ -833,7 +849,7 @@ document.addEventListener("click", event => {
   } else if (button.hasAttribute("data-menu")) {
     button.setAttribute("aria-expanded", String($("#sidebar").classList.toggle("open")));
   } else if (button.hasAttribute("data-close")) {
-    button.closest("dialog").close();
+    closeDialog(button.closest("dialog"));
   } else if (button.matches("[data-page-next],[data-page-back]")) {
     turnLanePage(button);
   } else if (button.hasAttribute("data-archive-next")) {
@@ -904,12 +920,9 @@ document.addEventListener("change", async event => {
   }
 });
 document.addEventListener("close", event => {
-  if (event.target.id === "task" && !event.target.open) {
-    const url = new URL(location.href);
-    if (url.searchParams.has("task")) {
-      url.searchParams.delete("task");
-      history.replaceState(null,"",url);
-    }
+  // Fallback for browser-native closure. Ignore stale events from replaced dialogs.
+  if (event.target.id === "task" && event.target === $("#task") && !event.target.open) {
+    clearTaskLink();
   }
   if (event.target.id === "github-account" && !event.target.open) {
     githubAccountRequest++;
@@ -921,7 +934,7 @@ document.addEventListener("keydown", event => {
   const dialog = activeDialog();
   if (event.key === "Escape" && dialog) {
     event.preventDefault();
-    dialog.close();
+    closeDialog(dialog);
     return;
   }
   if (event.key.toLowerCase() !== "n" || event.ctrlKey || event.altKey || event.metaKey || activeDialog()
@@ -1011,7 +1024,7 @@ document.addEventListener("submit", async event => {
         }
       }
     } else {
-      form.closest("dialog")?.close();
+      closeDialog(form.closest("dialog"));
       desiredVersion = Math.max(desiredVersion, result.version);
       await refresh(true);
       announce(["github.connect","github.resume","github.import","github.retry","github.create_issue"].includes(action)
