@@ -3,6 +3,7 @@ import os
 import re
 import secrets
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
@@ -175,6 +176,7 @@ def daily_workspace_flows(page, browser):
         dialog.get_by_role("button",name="Salvar tarefa").click()
         expect(dialog).not_to_be_visible()
         expect(page.locator(".card").filter(has_text="Nome do rascunho")).to_be_visible()
+        assert parse_qs(urlsplit(page.url).query) == {"q": ["Termo na descrição"]}
 
         page.set_viewport_size({"width": 390, "height": 844})
         page.get_by_role("button",name="Mover tarefa Nome do rascunho").click()
@@ -252,7 +254,16 @@ def run():
         dialog = page.get_by_role("dialog")
         dialog.get_by_text("Mover tarefa",exact=True).click()
         dialog.get_by_label("Coluna de destino").select_option(label="Em andamento")
-        dialog.get_by_role("button",name="Mover",exact=True).click()
+        # A task mutation immediately refreshes the board; it must fetch the
+        # board URL without the closed dialog's deep link, not rely on a later close event.
+        board_path = urlsplit(page.url).path
+        expect(page).to_have_url(re.compile(r"[?&]task="))
+        with page.expect_request(lambda req: req.method == "GET" and
+                                 urlsplit(req.url).path == board_path) as refreshed:
+            dialog.get_by_role("button",name="Mover",exact=True).click()
+        assert "task" not in parse_qs(urlsplit(refreshed.value.url).query)
+        expect(page.locator("#task")).not_to_be_visible()
+        expect(page).not_to_have_url(re.compile(r"[?&]task="))
         expect(page.locator(".lane").nth(1).locator(".card")).to_have_count(3)
         page.locator(".lane").nth(1).locator(".card").first.drag_to(page.locator(".lane").first.locator(".card").first)
         expect(page.locator(".lane").first.locator(".card")).to_have_count(3)
@@ -274,6 +285,8 @@ def run():
         expect(page.get_by_role("dialog")).to_be_visible()
         capture(page,"detail")
         page.keyboard.press("Escape")
+        expect(page.locator("#task")).not_to_be_visible()
+        expect(page).not_to_have_url(re.compile(r"[?&]task="))
         page.context.set_offline(True)
         page.evaluate("socket.close()")
         expect(page.locator("#sync")).to_contain_text("Reconectando")
